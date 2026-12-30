@@ -96,9 +96,9 @@ uv run flake8 . --max-line-length=127 --exclude=.venv,venv,__pycache__,.eggs,*.e
 # Phase 1: validate configuration only
 HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller --check-config
 
-# Live probes, after .env is filled in (phase 2)
+# Live probes (phase 2)
 uv run python scripts/test_humidity.py
-uv run python scripts/test_plug.py
+uv run python scripts/test_plug.py  # plug address only; no HomeWizard login
 # Optional plug write, only after the read probe succeeds:
 uv run python scripts/test_plug.py --write off
 ```

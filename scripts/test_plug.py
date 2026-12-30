@@ -3,7 +3,7 @@
 The default run only reads model, firmware, switch status, and power.
 A switch write happens only when --write is passed.
 
-Usage, from the project root after filling in .env:
+Usage, from the project root. HomeWizard credentials are not required:
 
     uv run python scripts/test_plug.py
     uv run python scripts/test_plug.py --write off
@@ -21,7 +21,10 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from humidity_plug_controller.anker_plug import main_probe  # noqa: E402
-from humidity_plug_controller.config import ConfigError, load_settings  # noqa: E402
+from humidity_plug_controller.config import (  # noqa: E402
+    ConfigError,
+    load_plug_settings,
+)
 from humidity_plug_controller.logging_config import setup_logging  # noqa: E402
 
 
@@ -47,14 +50,14 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     setup_logging()
     try:
-        settings = load_settings()
+        settings = load_plug_settings()
     except ConfigError as exc:
         print(str(exc), file=sys.stderr)
         return 1
     return main_probe(
-        settings.anker_plug_host,
-        settings.anker_plug_port,
-        settings.anker_plug_device_id,
+        settings.host,
+        settings.port,
+        settings.device_id,
         write=args.write,
         function_code=args.function_code,
     )

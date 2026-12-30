@@ -37,7 +37,7 @@ Check that configuration loads without starting later device phases:
 HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller --check-config
 ```
 
-Live probes, after `.env` is filled in and Modbus TCP is enabled on the plug:
+Live probes, after Modbus TCP is enabled on the plug. The humidity probe needs the HomeWizard account in `.env`. The plug probe needs only the plug address:
 
 ```bash
 uv run python scripts/test_humidity.py
@@ -46,6 +46,6 @@ uv run python scripts/test_plug.py
 
 `scripts/test_humidity.py` signs in, lists Temperature Humidity Meters, and prints temperature, humidity, battery, and the time this probe received the cloud state. The cloud does not publish a separate last-update field. The humidity probe does not switch the plug.
 
-`scripts/test_plug.py` connects over Modbus and prints model, firmware, switch status, live power, and the register type that answered. It tries input registers first, then holding registers, because the official plug map leaves those ranges unspecified and the Anker integration parser treats unspecified ranges as input registers. Confirm that result on the live plug. A switch write happens only with `--write on` or `--write off`, and the probe then rereads register `30029`.
+`scripts/test_plug.py` connects over Modbus and prints model, firmware, switch status, live power, and the register type that answered. It tries input registers first, then holding registers, because the official plug map leaves those ranges unspecified and the Anker integration parser treats unspecified ranges as input registers. A read with an empty model string is rejected, and auto mode then tries the other register type. Confirm that result on the live plug. A switch write happens only with `--write on` or `--write off`, and the probe then rereads register `30029`.
 
 Copy values from `env.example`. Never commit `.env`, passwords, tokens, live home IPs, or serial numbers.

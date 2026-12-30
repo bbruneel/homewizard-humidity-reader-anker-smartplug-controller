@@ -170,6 +170,10 @@ async def _read_status(
     power_raw = decode_uint16(
         await transport.read_registers(POWER_REGISTER, 1, function_code)
     )
+    if not model:
+        raise PlugProbeError(
+            f"Modbus {function_code} read returned an empty model string"
+        )
     return model, firmware, switch_raw == 1, power_raw / POWER_GAIN
 
 

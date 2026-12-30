@@ -28,8 +28,9 @@ def encode_string(value: str, count: int) -> list[int]:
 
 
 class FakePlug:
-    def __init__(self, *, fail_input: bool = False) -> None:
+    def __init__(self, *, fail_input: bool = False, empty_input: bool = False) -> None:
         self.fail_input = fail_input
+        self.empty_input = empty_input
         self.switch = 0
         self.writes: list[tuple[int, int]] = []
         self.reads: list[tuple[int, str]] = []
@@ -53,6 +54,8 @@ class FakePlug:
         self.reads.append((address, function_code))
         if self.fail_input and function_code == "input":
             raise PlugProbeError("input registers unavailable")
+        if self.empty_input and function_code == "input":
+            return [0] * count
         values = self.registers[address]
         return values[:count]
 
@@ -88,6 +91,28 @@ async def test_auto_falls_back_to_holding_registers() -> None:
     status, confirmed = await probe_plug("192.168.1.50", 502, 1, transport=plug)
     assert confirmed is None
     assert status.function_code == "holding"
+    assert plug.writes == []
+
+
+async def test_auto_rejects_empty_model_and_tries_holding() -> None:
+    plug = FakePlug(empty_input=True)
+    status, confirmed = await probe_plug("192.168.1.50", 502, 1, transport=plug)
+    assert confirmed is None
+    assert status.function_code == "holding"
+    assert status.model == "QNA"
+    assert plug.writes == []
+
+
+async def test_forced_function_code_rejects_empty_model() -> None:
+    plug = FakePlug(empty_input=True)
+    with pytest.raises(PlugProbeError, match="empty model"):
+        await probe_plug(
+            "192.168.1.50",
+            502,
+            1,
+            function_code="input",
+            transport=plug,
+        )
     assert plug.writes == []
 
 

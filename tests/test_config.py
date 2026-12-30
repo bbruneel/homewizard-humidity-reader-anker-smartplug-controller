@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from humidity_plug_controller.config import ConfigError, Settings, load_settings
+from humidity_plug_controller.config import (
+    ConfigError,
+    PlugSettings,
+    Settings,
+    load_plug_settings,
+    load_settings,
+)
 
 
 def _base_env(**overrides: str) -> dict[str, str]:
@@ -64,6 +70,15 @@ def test_settings_repr_redacts_password() -> None:
     assert "super-secret-password" not in rendered
     assert "[REDACTED]" in rendered
     assert isinstance(settings, Settings)
+
+
+def test_plug_settings_do_not_require_homewizard_credentials() -> None:
+    settings = load_plug_settings(
+        {"ANKER_PLUG_HOST": "192.168.1.50"},
+        load_env_file=False,
+    )
+
+    assert settings == PlugSettings(host="192.168.1.50", port=502, device_id=1)
 
 
 def test_missing_password_raises() -> None:

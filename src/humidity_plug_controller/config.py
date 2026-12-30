@@ -90,6 +90,15 @@ def _require_positive(name: str, value: int) -> None:
 
 
 @dataclass(frozen=True)
+class PlugSettings:
+    """Modbus address of the Smart Plug Gen 2."""
+
+    host: str
+    port: int
+    device_id: int
+
+
+@dataclass(frozen=True)
 class Settings:
     """Validated runtime settings. Secrets are omitted from repr."""
 
@@ -128,15 +137,39 @@ class Settings:
         )
 
 
+def _environ(
+    environ: Mapping[str, str] | None, *, load_env_file: bool
+) -> Mapping[str, str]:
+    if load_env_file:
+        load_dotenv(override=False)
+    return os.environ if environ is None else environ
+
+
+def load_plug_settings(
+    environ: Mapping[str, str] | None = None,
+    *,
+    load_env_file: bool = True,
+) -> PlugSettings:
+    """Load only the plug Modbus address. HomeWizard credentials are not required."""
+    values = _environ(environ, load_env_file=load_env_file)
+    plug_port = _parse_int(values, "ANKER_PLUG_PORT", DEFAULT_PLUG_PORT)
+    plug_device_id = _parse_int(values, "ANKER_PLUG_DEVICE_ID", DEFAULT_PLUG_DEVICE_ID)
+    _require_positive("ANKER_PLUG_PORT", plug_port)
+    _require_positive("ANKER_PLUG_DEVICE_ID", plug_device_id)
+    return PlugSettings(
+        host=_env(values, "ANKER_PLUG_HOST", default=DEFAULT_PLUG_HOST),
+        port=plug_port,
+        device_id=plug_device_id,
+    )
+
+
 def load_settings(
     environ: Mapping[str, str] | None = None,
     *,
     load_env_file: bool = True,
 ) -> Settings:
     """Load settings from a mapping, optionally after reading `.env`."""
-    if load_env_file:
-        load_dotenv(override=False)
-    values: Mapping[str, str] = os.environ if environ is None else environ
+    values = _environ(environ, load_env_file=load_env_file)
 
     control_mode = _env(values, "CONTROL_MODE", default=DEFAULT_CONTROL_MODE)
     if control_mode not in CONTROL_MODES:
@@ -166,15 +199,12 @@ def load_settings(
             "HUMIDITY_ON_PCT must be less than HUMIDITY_OFF_PCT in low_humidity mode"
         )
 
-    plug_port = _parse_int(values, "ANKER_PLUG_PORT", DEFAULT_PLUG_PORT)
-    plug_device_id = _parse_int(values, "ANKER_PLUG_DEVICE_ID", DEFAULT_PLUG_DEVICE_ID)
+    plug = load_plug_settings(values, load_env_file=False)
     min_on_seconds = _parse_int(values, "MIN_ON_SECONDS", DEFAULT_MIN_ON_SECONDS)
     min_off_seconds = _parse_int(values, "MIN_OFF_SECONDS", DEFAULT_MIN_OFF_SECONDS)
     stale_after_seconds = _parse_int(
         values, "STALE_AFTER_SECONDS", DEFAULT_STALE_AFTER_SECONDS
     )
-    _require_positive("ANKER_PLUG_PORT", plug_port)
-    _require_positive("ANKER_PLUG_DEVICE_ID", plug_device_id)
     _require_non_negative("MIN_ON_SECONDS", min_on_seconds)
     _require_non_negative("MIN_OFF_SECONDS", min_off_seconds)
     _require_positive("STALE_AFTER_SECONDS", stale_after_seconds)
@@ -183,9 +213,9 @@ def load_settings(
         homewizard_email=_env(values, "HOMEWIZARD_EMAIL"),
         homewizard_password=_env(values, "HOMEWIZARD_PASSWORD"),
         homewizard_device_id=_optional_env(values, "HOMEWIZARD_DEVICE_ID"),
-        anker_plug_host=_env(values, "ANKER_PLUG_HOST", default=DEFAULT_PLUG_HOST),
-        anker_plug_port=plug_port,
-        anker_plug_device_id=plug_device_id,
+        anker_plug_host=plug.host,
+        anker_plug_port=plug.port,
+        anker_plug_device_id=plug.device_id,
         control_mode=control_mode,
         humidity_on_pct=humidity_on_pct,
         humidity_off_pct=humidity_off_pct,
