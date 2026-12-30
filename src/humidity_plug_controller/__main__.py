@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> None:
 
     logger.error(
         "The control loop is not implemented yet. "
-        "Phase 1 only provides the project skeleton. See PLAN.md."
+        "Use the phase 2 probe scripts, then see PLAN.md."
     )
     raise SystemExit(2)
 

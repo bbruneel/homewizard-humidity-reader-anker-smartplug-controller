@@ -16,7 +16,9 @@ Humidity updates are slow: the meter measures every 5 minutes and usually upload
 
 ## Current status
 
-Phase 1 is in place: Python package skeleton, configuration loading, secret-safe logging, and an offline test harness. Live probes, the cloud client, plug control, and the long-running loop come in later phases from [PLAN.md](PLAN.md).
+Phase 1 and the phase 2 live probes are in place. The long-running cloud client, plug control loop, and systemd service come in later phases from [PLAN.md](PLAN.md).
+
+The probes can be run from this repository. Confirming the chosen meter and plug still has to happen on the actual LAN before automatic writes are enabled.
 
 ## Setup
 
@@ -35,4 +37,15 @@ Check that configuration loads without starting later device phases:
 HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller --check-config
 ```
 
-Copy values from `env.example`. Never commit `.env`, passwords, or tokens.
+Live probes, after `.env` is filled in and Modbus TCP is enabled on the plug:
+
+```bash
+uv run python scripts/test_humidity.py
+uv run python scripts/test_plug.py
+```
+
+`scripts/test_humidity.py` signs in, lists Temperature Humidity Meters, and prints temperature, humidity, battery, and the time this probe received the cloud state. The cloud does not publish a separate last-update field. The humidity probe does not switch the plug.
+
+`scripts/test_plug.py` connects over Modbus and prints model, firmware, switch status, live power, and the register type that answered. It tries input registers first, then holding registers, because the official plug map leaves those ranges unspecified and the Anker integration parser treats unspecified ranges as input registers. Confirm that result on the live plug. A switch write happens only with `--write on` or `--write off`, and the probe then rereads register `30029`.
+
+Copy values from `env.example`. Never commit `.env`, passwords, tokens, live home IPs, or serial numbers.
