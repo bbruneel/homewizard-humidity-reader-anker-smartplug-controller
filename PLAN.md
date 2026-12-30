@@ -212,6 +212,8 @@ Never commit `.env`, passwords, tokens, live IPs from a real home, or serial num
 - README that points here
 - Offline unit-test harness
 
+Status: implemented. Configuration loading, secret-safe logging, and offline tests are in the repository. Later phases are still open.
+
 ### 2. Live probes
 
 - `scripts/test_humidity.py`: sign in, list meters, print temperature, humidity, battery, last update

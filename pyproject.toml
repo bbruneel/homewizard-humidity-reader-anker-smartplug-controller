@@ -1,0 +1,36 @@
+[project]
+name = "humidity-plug-controller"
+version = "0.1.0"
+description = "Read a HomeWizard Temperature Humidity Meter and control an Anker SOLIX Smart Plug Gen 2"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "loguru>=0.7.3",
+    "python-dotenv>=1.2.4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "black>=26.10.1",
+    "flake8>=7.0.0",
+    "isort>=7.0.0,<9",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
+
+[project.scripts]
+humidity-plug-controller = "humidity_plug_controller.__main__:main"
+
+[tool.setuptools]
+packages = { find = { where = ["src"] } }
+
+[tool.isort]
+profile = "black"
+
+[tool.black]
+target-version = ["py311"]
+line-length = 88
+
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
