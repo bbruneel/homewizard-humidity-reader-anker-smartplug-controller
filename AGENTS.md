@@ -89,8 +89,14 @@ From [anker-charging/ha-anker-solix-official](https://github.com/anker-charging/
 ```bash
 uv sync --extra dev
 uv run pytest
+uv run black .
+uv run isort .
+uv run flake8 . --max-line-length=127 --exclude=.venv,venv,__pycache__,.eggs,*.egg,dist,build
 
-# Live probes, after .env is filled in
+# Phase 1: validate configuration only
+HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller --check-config
+
+# Live probes, after .env is filled in (phase 2)
 uv run python scripts/test_humidity.py
 uv run python scripts/test_plug.py
 ```

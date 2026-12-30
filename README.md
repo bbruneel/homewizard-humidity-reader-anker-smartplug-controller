@@ -16,4 +16,23 @@ Humidity updates are slow: the meter measures every 5 minutes and usually upload
 
 ## Current status
 
-The repository currently contains the plan. Code, probes, and Pi deployment come next, following [PLAN.md](PLAN.md).
+Phase 1 is in place: Python package skeleton, configuration loading, secret-safe logging, and an offline test harness. Live probes, the cloud client, plug control, and the long-running loop come in later phases from [PLAN.md](PLAN.md).
+
+## Setup
+
+Python **3.11+**. Package manager: **uv**.
+
+```bash
+cp env.example .env
+# fill in HOMEWIZARD_EMAIL and HOMEWIZARD_PASSWORD
+uv sync --extra dev
+uv run pytest
+```
+
+Check that configuration loads without starting later device phases:
+
+```bash
+HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller --check-config
+```
+
+Copy values from `env.example`. Never commit `.env`, passwords, or tokens.
