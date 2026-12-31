@@ -80,7 +80,7 @@ src/humidity_plug_controller/
   anker_plug.py             Smart Plug Gen 2 Modbus client + writes
   controller.py             humidity policy
   logging_config.py         loguru, secret masking
-  devices/smart_plug_gen2.yaml
+  devices/smart_plug_gen2.yaml  static Smart Plug Gen 2 register map
 tests/
 ```
 
@@ -212,7 +212,7 @@ Never commit `.env`, passwords, tokens, live IPs from a real home, or serial num
 - README that points here
 - Offline unit-test harness
 
-Status: implemented. Configuration loading, secret-safe logging, and offline tests are in the repository. Later phases are still open.
+Status: implemented. Configuration loading, secret-safe logging, and offline tests are in the repository. Phases 2 through 4 build on this skeleton. The control loop is still phase 5.
 
 ### 2. Live probes
 
@@ -236,6 +236,8 @@ Status: implemented. `homewizard_thm.py` keeps the WebSocket open, applies full 
 - Read status and write on/off
 - Decode tests with fixture registers
 - Live write test only through the probe script
+
+Status: implemented. The map lives at `src/humidity_plug_controller/devices/smart_plug_gen2.yaml` and is a static translation table, not a store of live plug state. The client reads the official batch ranges as input registers first, falls back to holding registers, and writes the switch only through the probe `--write` path until the controller exists. Decode tests use fixture registers. The serial-number field is in the map and is not printed or kept. The control loop is still phase 5.
 
 ### 5. Controller and daemon
 

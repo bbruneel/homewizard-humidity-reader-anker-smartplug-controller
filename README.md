@@ -16,9 +16,9 @@ Humidity updates are slow: the meter measures every 5 minutes and usually upload
 
 ## Current status
 
-Phase 1, the phase 2 live probes, and the phase 3 humidity client are in place. The humidity client can log in, stay subscribed, apply cloud updates, refresh its token, and reconnect. The plug control loop and systemd service come in later phases from [PLAN.md](PLAN.md).
+Phase 1 through phase 4 are in place. The humidity client can log in, stay subscribed, apply cloud updates, refresh its token, and reconnect. The plug client loads the Smart Plug Gen 2 register map, reads status, and can write on or off. The plug control loop and systemd service come in later phases from [PLAN.md](PLAN.md).
 
-The probes can be run from this repository. Automatic plug writes stay disabled until the controller phase.
+The probes can be run from this repository. Automatic plug writes stay disabled until the controller phase. The YAML file is a static register map, not a store of live plug readings.
 
 ## Setup
 
@@ -48,6 +48,6 @@ uv run python scripts/test_plug.py
 
 The same cloud client can keep the subscription open. It stores the latest full meter state, applies later JSON patches, renews the access token before it expires, and reconnects if the socket drops. Silence for about an hour is normal. Heartbeat traffic keeps that socket alive and is not treated as a meter update, so the client still refreshes the token and resubscribes while the meter is quiet. The control loop that switches the plug is not started yet.
 
-`scripts/test_plug.py` connects over Modbus and prints model, firmware, switch status, live power, and the register type that answered. It tries input registers first, then holding registers, because the official plug map leaves those ranges unspecified and the Anker integration parser treats unspecified ranges as input registers. A read with an empty model string is rejected, and auto mode then tries the other register type. Confirm that result on the live plug. A switch write happens only with `--write on` or `--write off`, and the probe then rereads register `30029`.
+`scripts/test_plug.py` connects over Modbus, loads `devices/smart_plug_gen2.yaml`, and prints model, firmware, switch status, live power, voltage, current, energy, temperature when the firmware supports it, and the register type that answered. It tries input registers first, then holding registers, because the official plug map leaves those ranges unspecified and the Anker integration parser treats unspecified ranges as input registers. A batch read is tried first; if that fails, the client reads the mapped quantities one by one. A read with an empty model string is rejected, and auto mode then tries the other register type. The serial-number register stays in the map, and the client does not print or keep that value. A switch write happens only with `--write on` or `--write off`, and the probe then rereads register `30029`. Unit tests decode fixture registers and never write a live plug.
 
 Copy values from `env.example`. Never commit `.env`, passwords, tokens, live home IPs, or serial numbers.

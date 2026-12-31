@@ -1,6 +1,7 @@
 """Live Anker Smart Plug Gen 2 probe.
 
-The default run only reads model, firmware, switch status, and power.
+The default run reads the YAML register map and prints model, firmware,
+switch status, power, and the other decoded measurements.
 A switch write happens only when --write is passed.
 
 Usage, from the project root. HomeWizard credentials are not required:
