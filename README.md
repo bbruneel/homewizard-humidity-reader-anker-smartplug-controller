@@ -4,9 +4,9 @@ A Raspberry Pi Python service that reads a **HomeWizard Temperature Humidity Met
 
 This repository is only for that humidity-to-plug loop. The HomeWizard P1 meter reader and EnergyID uploader are separate projects.
 
-The implementation plan is in [PLAN.md](PLAN.md). Agent notes for later coding work are in [AGENTS.md](AGENTS.md).
+The implementation plan is in [PLAN.md](PLAN.md). Pi install steps are in [DEPLOYMENT.md](DEPLOYMENT.md). Agent notes are in [AGENTS.md](AGENTS.md).
 
-## What this will do
+## What this does
 
 - Sign in to the unofficial HomeWizard cloud, because this humidity meter has no official local API.
 - Keep the latest temperature and humidity from the meter.
@@ -14,11 +14,28 @@ The implementation plan is in [PLAN.md](PLAN.md). Agent notes for later coding w
 
 Humidity updates are slow: the meter measures every 5 minutes and usually uploads about once an hour, or sooner if temperature changes by 1 °C or humidity by about 5 percentage points. This is hourly-scale automation, not a live fan controller.
 
+HomeWizard can change or block the unofficial cloud. Humidity readings would then stop until the client is updated. Plug control stays on the local network and does not use the Anker cloud. When HomeWizard ships a local API for this meter, replace only `homewizard_thm.py`.
+
+## Pairing the meter
+
+Pair the Temperature Humidity Meter in the HomeWizard app before this service can read it. The meter uses 2.4 GHz Wi-Fi. It does not need a P1 meter, hub, or bridge. Confirm the app shows current temperature and humidity. After charging or a firmware update, the meter can pause for up to half an hour.
+
+Use the same HomeWizard email and password in `.env`. If the account has more than one Temperature Humidity Meter, set `HOMEWIZARD_DEVICE_ID`.
+
+## Enable Modbus on the plug
+
+1. Open the Anker app and select the Smart Plug Gen 2.
+2. Open device settings, then Three-Party Control Settings.
+3. Enable Modbus TCP and note the plug IP address.
+4. Confirm the firmware supports local Modbus. Current official Home Assistant docs list Smart Plug Gen 2 from firmware `0.0.8.4`.
+
+The plug accepts one Modbus client at a time. Stop this service before running the plug probe.
+
 ## Current status
 
-Phase 1 through phase 5 are in place. The humidity client can log in, stay subscribed, apply cloud updates, refresh its token, and reconnect. The plug client loads the Smart Plug Gen 2 register map, reads status, and can write on or off. `python -m humidity_plug_controller` keeps the control loop running. A systemd unit is in `systemd/humidity-plug-controller.service`. Install and deploy steps stay in the later docs phase from [PLAN.md](PLAN.md).
+Phases 1 through 6 are in place. The humidity client can log in, stay subscribed, apply cloud updates, refresh its token, and reconnect. The plug client loads the Smart Plug Gen 2 register map, reads status, and can write on or off. `python -m humidity_plug_controller` keeps the control loop running. Install paths and the systemd unit are described in [DEPLOYMENT.md](DEPLOYMENT.md).
 
-The probes can still be run from this repository. Starting the controller enables automatic plug writes, so confirm the attached load first. Default stale action is off. The YAML file is a static register map, not a store of live plug readings.
+Starting the controller enables automatic plug writes, so confirm the attached load first. Default stale action is off. The YAML file is a static register map, not a store of live plug readings.
 
 ## Setup
 
@@ -26,16 +43,42 @@ Python **3.11+**. Package manager: **uv**.
 
 ```bash
 cp env.example .env
-# fill in HOMEWIZARD_EMAIL and HOMEWIZARD_PASSWORD
+# fill in HOMEWIZARD_EMAIL, HOMEWIZARD_PASSWORD, and ANKER_PLUG_HOST
 uv sync --extra dev
 uv run pytest
 ```
 
-Check that configuration loads without starting later device phases:
+Check that configuration loads without starting the control loop:
 
 ```bash
 HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller --check-config
 ```
+
+## Environment variables
+
+Copy values from `env.example`. Never commit `.env`, passwords, tokens, live home IPs, or serial numbers.
+
+| Variable | Purpose |
+| --- | --- |
+| `HOMEWIZARD_EMAIL` | HomeWizard app email |
+| `HOMEWIZARD_PASSWORD` | HomeWizard app password |
+| `HOMEWIZARD_DEVICE_ID` | Required only when the account has more than one meter |
+| `ANKER_PLUG_HOST` | Plug LAN address |
+| `ANKER_PLUG_PORT` | Modbus TCP port, default `502` |
+| `ANKER_PLUG_DEVICE_ID` | Modbus device id, default `1` |
+| `CONTROL_MODE` | `high_humidity` or `low_humidity` |
+| `HUMIDITY_ON_PCT` | Default `65` |
+| `HUMIDITY_OFF_PCT` | Default `55` |
+| `MIN_ON_SECONDS` | Default `900` |
+| `MIN_OFF_SECONDS` | Default `900` |
+| `STALE_AFTER_SECONDS` | Default `10800` |
+| `STALE_ACTION` | `off` or `hold`, default `off` |
+| `FORCE_CONTROL` | Default `false` |
+| `HUMIDITY_PLUG_LOG_LEVEL` | Default `INFO` |
+| `HUMIDITY_PLUG_LOG_FILE` | Default `/var/log/humidity-plug-controller/humidity-plug-controller.log` |
+| `HUMIDITY_PLUG_CONSOLE_LOGGING` | Default `false` |
+
+## Probes
 
 Live probes, after Modbus TCP is enabled on the plug. The humidity probe needs the HomeWizard account in `.env`. The plug probe needs only the plug address:
 
@@ -48,12 +91,24 @@ uv run python scripts/test_plug.py
 
 The same cloud client can keep the subscription open. It stores the latest full meter state, applies later JSON patches, renews the access token before it expires, and reconnects if the socket drops. Silence for about an hour is normal. Heartbeat traffic keeps that socket alive and is not treated as a meter update, so the client still refreshes the token and resubscribes while the meter is quiet.
 
+`scripts/test_plug.py` connects over Modbus, loads `devices/smart_plug_gen2.yaml`, and prints model, firmware, switch status, live power, voltage, current, energy, temperature when the firmware supports it, and the register type that answered. It tries input registers first, then holding registers, because the official plug map leaves those ranges unspecified and the Anker integration parser treats unspecified ranges as input registers. A batch read is tried first. If that request fails, or the response cannot be used, the client reads the mapped quantities one by one before trying the other register type. A usable reading needs a model, firmware, and line voltage. An empty model or a blank status block is rejected, because a zero-filled status range can otherwise look like switch off at `0.0 V`. The serial-number register stays in the map, and the client does not print or keep that value. A switch write happens only with `--write on` or `--write off`. The probe then rereads register `30029` and reads the plug again. A write run prints previous and new values for the switch, power, voltage, current, energy, and temperature, so the report shows the state before the command and the state after it. A read-only run prints the current values once. Unit tests decode fixture registers and never write a live plug.
+
+## Controller
+
 The controller turns the plug on at or above `HUMIDITY_ON_PCT` and off at or below `HUMIDITY_OFF_PCT`. Between those values it keeps the current state. `CONTROL_MODE=low_humidity` inverts that comparison. It acts when a new humidity reading arrives, and it checks for stale readings on a timer even while the cloud login or meter discovery is failing. A cloud patch that only changes `online`, or a repeated state with the same humidity, temperature, and battery, is not treated as a new reading. A stale or missing humidity reading uses `STALE_ACTION`, default `off`. If the plug cannot be read or a write is not confirmed, the controller retries that decision on the stale-check timer. Minimum on and off times default to 15 minutes. If the plug changes outside this service, the controller logs that and waits for the next humidity update before forcing a command, unless `FORCE_CONTROL=true`. Temperature is logged and is not part of the first control loop.
 
 ```bash
 HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller
 ```
 
-`scripts/test_plug.py` connects over Modbus, loads `devices/smart_plug_gen2.yaml`, and prints model, firmware, switch status, live power, voltage, current, energy, temperature when the firmware supports it, and the register type that answered. It tries input registers first, then holding registers, because the official plug map leaves those ranges unspecified and the Anker integration parser treats unspecified ranges as input registers. A batch read is tried first. If that request fails, or the response cannot be used, the client reads the mapped quantities one by one before trying the other register type. A usable reading needs a model, firmware, and line voltage. An empty model or a blank status block is rejected, because a zero-filled status range can otherwise look like switch off at `0.0 V`. The serial-number register stays in the map, and the client does not print or keep that value. A switch write happens only with `--write on` or `--write off`. The probe then rereads register `30029` and reads the plug again. A write run prints previous and new values for the switch, power, voltage, current, energy, and temperature, so the report shows the state before the command and the state after it. A read-only run prints the current values once. Unit tests decode fixture registers and never write a live plug.
+## systemd
 
-Copy values from `env.example`. Never commit `.env`, passwords, tokens, live home IPs, or serial numbers.
+On the Pi, install with `scripts/deploy.sh` as described in [DEPLOYMENT.md](DEPLOYMENT.md). The unit is `humidity-plug-controller.service`. It stays running. It is not a timer.
+
+The install directory is `/var/lib/humidity-plug-controller`, the log file is `/var/log/humidity-plug-controller/humidity-plug-controller.log`, and the service user is `humidity-plug`. These names stay separate from `energyid-monitor` and `energyid-solarbank-monitor`. With console logging left at the default `false`, follow the controller in that log file. The journal shows unit start, stop, and process errors.
+
+The deploy script installs the unit and does not start it. Start it only after the probes succeed and the attached load is confirmed:
+
+```bash
+sudo systemctl enable --now humidity-plug-controller.service
+```

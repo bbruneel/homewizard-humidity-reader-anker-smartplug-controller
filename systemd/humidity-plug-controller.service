@@ -5,8 +5,11 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=humidity-plug
+Group=humidity-plug
 WorkingDirectory=/var/lib/humidity-plug-controller
 EnvironmentFile=/var/lib/humidity-plug-controller/.env
+Environment=HUMIDITY_PLUG_LOG_FILE=/var/log/humidity-plug-controller/humidity-plug-controller.log
 ExecStart=/var/lib/humidity-plug-controller/.venv/bin/humidity-plug-controller
 Restart=on-failure
 RestartSec=10
