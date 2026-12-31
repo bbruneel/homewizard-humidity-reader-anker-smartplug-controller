@@ -46,7 +46,7 @@ scripts/test_plug.py             live Modbus probe; writes only with --write
 src/humidity_plug_controller/
   __main__.py                    python -m humidity_plug_controller
   config.py
-  homewizard_thm.py              unofficial cloud client
+  homewizard_thm.py              unofficial cloud client, patches, refresh, reconnect
   anker_plug.py                  Smart Plug Gen 2 Modbus client + switch writes
   controller.py                  hysteresis / stale / min runtime policy
   logging_config.py
@@ -101,6 +101,9 @@ uv run python scripts/test_humidity.py
 uv run python scripts/test_plug.py  # plug address only; no HomeWizard login
 # Optional plug write, only after the read probe succeeds:
 uv run python scripts/test_plug.py --write off
+
+# Phase 3 humidity client lives in homewizard_thm.py.
+# Unit tests use a fake cloud only. The daemon that keeps it running is phase 5.
 ```
 
 Python: **3.11+**. Package manager: **uv**.
