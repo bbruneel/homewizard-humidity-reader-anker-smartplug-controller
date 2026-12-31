@@ -73,6 +73,7 @@ From [anker-charging/ha-anker-solix-official](https://github.com/anker-charging/
 - Status read register `30029` (`1` on, `0` off)
 - Switch write register `30047` (`1` on, `0` off)
 - Confirm writes by reading `30029` afterwards
+- A write probe rereads the plug and prints previous and new switch, power, voltage, current, energy, and temperature
 - Verify function codes on the live plug before relying on them. Unspecified official batch ranges default to input registers; the plug client tries input, then holding, and the probe prints which one answered
 - A batch read that fails or returns an unusable block falls back to individual quantity reads on the same register type before the other register type is tried
 - A usable plug reading needs a model, firmware, and line voltage. A zero-filled status block is not a real switch-off reading

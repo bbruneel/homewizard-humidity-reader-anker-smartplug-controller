@@ -610,7 +610,17 @@ async def write_plug_switch(
     )
 
 
-def format_plug_report(status: PlugStatus, confirmed_on: bool | None = None) -> str:
+def _switch_text(switch_on: bool) -> str:
+    return "on" if switch_on else "off"
+
+
+def _temperature_text(temperature_c: float | None) -> str:
+    if temperature_c is None:
+        return "unavailable"
+    return f"{temperature_c:.1f} C"
+
+
+def format_plug_report(status: PlugStatus, previous: PlugStatus | None = None) -> str:
     """Render the live plug probe result. Serial numbers are omitted."""
     model = status.model or "unknown"
     product_name = PLUG_MAP.product_names.get(status.model)
@@ -622,18 +632,39 @@ def format_plug_report(status: PlugStatus, confirmed_on: bool | None = None) -> 
         f"Model: {model}",
         f"Firmware: {status.firmware or 'unknown'}",
         f"Hardware: {status.hardware or 'unknown'}",
-        f"Switch: {'on' if status.switch_on else 'off'}",
-        f"Power: {status.power_w:.1f} W",
-        f"Voltage: {status.voltage_v:.1f} V",
-        f"Current: {status.current_a:.2f} A",
-        f"Energy: {status.energy_kwh:.3f} kWh",
     ]
-    if status.temperature_c is None:
-        lines.append("Temperature: unavailable")
-    else:
-        lines.append(f"Temperature: {status.temperature_c:.1f} C")
-    if confirmed_on is not None:
-        lines.append(f"Confirmed switch after write: {'on' if confirmed_on else 'off'}")
+    if previous is None:
+        lines.extend(
+            [
+                f"Switch: {_switch_text(status.switch_on)}",
+                f"Power: {status.power_w:.1f} W",
+                f"Voltage: {status.voltage_v:.1f} V",
+                f"Current: {status.current_a:.2f} A",
+                f"Energy: {status.energy_kwh:.3f} kWh",
+                f"Temperature: {_temperature_text(status.temperature_c)}",
+            ]
+        )
+        return "\n".join(lines)
+
+    # A write can change the switch and the live measurements. Print both
+    # readings so the report does not keep showing the state from before
+    # the command.
+    lines.extend(
+        [
+            f"Previous switch: {_switch_text(previous.switch_on)}",
+            f"New switch: {_switch_text(status.switch_on)}",
+            f"Previous power: {previous.power_w:.1f} W",
+            f"New power: {status.power_w:.1f} W",
+            f"Previous voltage: {previous.voltage_v:.1f} V",
+            f"New voltage: {status.voltage_v:.1f} V",
+            f"Previous current: {previous.current_a:.2f} A",
+            f"New current: {status.current_a:.2f} A",
+            f"Previous energy: {previous.energy_kwh:.3f} kWh",
+            f"New energy: {status.energy_kwh:.3f} kWh",
+            f"Previous temperature: {_temperature_text(previous.temperature_c)}",
+            f"New temperature: {_temperature_text(status.temperature_c)}",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -645,7 +676,7 @@ async def probe_plug(
     write: str | None = None,
     function_code: str = "auto",
     transport: ModbusTransport | None = None,
-) -> tuple[PlugStatus, bool | None]:
+) -> tuple[PlugStatus, bool | None, PlugStatus | None]:
     """Read the plug and optionally write the switch when requested."""
     if write is not None and write not in ("on", "off"):
         raise PlugProbeError("write must be 'on' or 'off'")
@@ -658,11 +689,16 @@ async def probe_plug(
     )
     try:
         await client.connect()
+        previous = await client.read_status()
+        if write is None:
+            return previous, None, None
+        confirmed = await client.set_switch(write == "on")
         status = await client.read_status()
-        confirmed: bool | None = None
-        if write is not None:
-            confirmed = await client.set_switch(write == "on")
-        return status, confirmed
+        if status.switch_on != confirmed:
+            raise PlugProbeError(
+                "Plug status after write does not match the confirmed switch"
+            )
+        return status, confirmed, previous
     finally:
         await client.close()
 
@@ -677,7 +713,7 @@ def main_probe(
 ) -> int:
     """Run the plug probe and print the result."""
     try:
-        status, confirmed = asyncio.run(
+        status, _confirmed, previous = asyncio.run(
             probe_plug(
                 host,
                 port,
@@ -690,5 +726,5 @@ def main_probe(
         logger.error(str(exc))
         print(str(exc), file=sys.stderr)
         return 1
-    print(format_plug_report(status, confirmed))
+    print(format_plug_report(status, previous))
     return 0

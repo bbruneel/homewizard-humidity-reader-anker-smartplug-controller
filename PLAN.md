@@ -151,7 +151,7 @@ The existing Solarbank `modbus_client.py` is the right local pattern for connect
 `scripts/test_plug.py` should:
 
 - connect and print model, firmware, switch status, and live power
-- optionally write on/off only when `--write` is passed
+- optionally write on/off only when `--write` is passed, then print previous and new switch, power, voltage, current, energy, and temperature
 - never run writes from unit tests
 
 ## Control policy
@@ -237,7 +237,7 @@ Status: implemented. `homewizard_thm.py` keeps the WebSocket open, applies full 
 - Decode tests with fixture registers
 - Live write test only through the probe script
 
-Status: implemented. The map lives at `src/humidity_plug_controller/devices/smart_plug_gen2.yaml` and is a static translation table, not a store of live plug state. The client reads the official batch ranges as input registers first. If a batch read fails or returns an unusable block, it retries the mapped quantities individually, then tries holding registers. A usable reading needs a model, firmware, and line voltage, so a blank status block is not accepted as switch off. Writes stay on the probe `--write` path until the controller exists. Decode tests use fixture registers. The serial-number field is in the map and is not printed or kept. The control loop is still phase 5.
+Status: implemented. The map lives at `src/humidity_plug_controller/devices/smart_plug_gen2.yaml` and is a static translation table, not a store of live plug state. The client reads the official batch ranges as input registers first. If a batch read fails or returns an unusable block, it retries the mapped quantities individually, then tries holding registers. A usable reading needs a model, firmware, and line voltage, so a blank status block is not accepted as switch off. Writes stay on the probe `--write` path until the controller exists. A write probe rereads the plug and prints previous and new switch, power, voltage, current, energy, and temperature. Decode tests use fixture registers. The serial-number field is in the map and is not printed or kept. The control loop is still phase 5.
 
 ### 5. Controller and daemon
 

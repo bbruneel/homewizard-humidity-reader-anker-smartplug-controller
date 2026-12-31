@@ -174,8 +174,11 @@ def test_version_gate_accepts_leading_v() -> None:
 
 async def test_default_probe_reads_and_does_not_write() -> None:
     plug = FakePlug()
-    status, confirmed = await probe_plug("192.168.1.50", 502, 1, transport=plug)
+    status, confirmed, previous = await probe_plug(
+        "192.168.1.50", 502, 1, transport=plug
+    )
     assert confirmed is None
+    assert previous is None
     assert plug.writes == []
     assert status.function_code == "input"
     assert status.model == "QNA"
@@ -189,6 +192,8 @@ async def test_default_probe_reads_and_does_not_write() -> None:
     assert plug.closed is True
     report = format_plug_report(status)
     assert "Smart Plug Gen 2" in report
+    assert "Switch: off" in report
+    assert "Previous switch:" not in report
     assert "serial" not in report.lower()
     assert FIXTURE_SERIAL not in report
     assert plug.reads[0][0] == 30000
@@ -246,7 +251,9 @@ class BlankStatusEverywhere(FakePlug):
 
 async def test_unusable_batch_falls_back_to_individual_reads() -> None:
     plug = EmptyBatchIndividualOk()
-    status, confirmed = await probe_plug("192.168.1.50", 502, 1, transport=plug)
+    status, confirmed, previous = await probe_plug(
+        "192.168.1.50", 502, 1, transport=plug
+    )
     assert confirmed is None
     assert status.function_code == "input"
     assert status.model == "QNA"
@@ -259,7 +266,9 @@ async def test_unusable_batch_falls_back_to_individual_reads() -> None:
 
 async def test_blank_status_batch_falls_back_to_individual_reads() -> None:
     plug = BlankStatusBatchIndividualOk()
-    status, confirmed = await probe_plug("192.168.1.50", 502, 1, transport=plug)
+    status, confirmed, previous = await probe_plug(
+        "192.168.1.50", 502, 1, transport=plug
+    )
     assert confirmed is None
     assert status.function_code == "input"
     assert status.model == "QNA"
@@ -280,7 +289,9 @@ async def test_blank_status_is_rejected_after_individual_reads() -> None:
 
 async def test_batch_failure_falls_back_to_individual_reads() -> None:
     plug = FakePlug(fail_batch=True)
-    status, confirmed = await probe_plug("192.168.1.50", 502, 1, transport=plug)
+    status, confirmed, previous = await probe_plug(
+        "192.168.1.50", 502, 1, transport=plug
+    )
     assert confirmed is None
     assert status.model == "QNA"
     assert status.power_w == 12.5
@@ -290,7 +301,9 @@ async def test_batch_failure_falls_back_to_individual_reads() -> None:
 
 async def test_auto_falls_back_to_holding_registers() -> None:
     plug = FakePlug(fail_input=True)
-    status, confirmed = await probe_plug("192.168.1.50", 502, 1, transport=plug)
+    status, confirmed, previous = await probe_plug(
+        "192.168.1.50", 502, 1, transport=plug
+    )
     assert confirmed is None
     assert status.function_code == "holding"
     assert plug.writes == []
@@ -298,7 +311,9 @@ async def test_auto_falls_back_to_holding_registers() -> None:
 
 async def test_auto_rejects_empty_model_and_tries_holding() -> None:
     plug = FakePlug(empty_input=True)
-    status, confirmed = await probe_plug("192.168.1.50", 502, 1, transport=plug)
+    status, confirmed, previous = await probe_plug(
+        "192.168.1.50", 502, 1, transport=plug
+    )
     assert confirmed is None
     assert status.function_code == "holding"
     assert status.model == "QNA"
@@ -320,12 +335,27 @@ async def test_forced_function_code_rejects_empty_model() -> None:
 
 async def test_write_happens_only_when_requested() -> None:
     plug = FakePlug()
-    status, confirmed = await probe_plug(
+    status, confirmed, previous = await probe_plug(
         "192.168.1.50", 502, 1, write="on", transport=plug
     )
-    assert status.switch_on is False
+    assert previous is not None
+    assert previous.switch_on is False
+    assert status.switch_on is True
     assert confirmed is True
     assert plug.writes == [(SWITCH_WRITE_REGISTER, 1)]
+    report = format_plug_report(status, previous)
+    assert "Previous switch: off" in report
+    assert "New switch: on" in report
+    assert "Previous power: 12.5 W" in report
+    assert "New power: 12.5 W" in report
+    assert "Previous voltage: 230.1 V" in report
+    assert "New voltage: 230.1 V" in report
+    assert "Previous current: 0.45 A" in report
+    assert "New current: 0.45 A" in report
+    assert "Previous temperature: 21.5 C" in report
+    assert "New temperature: 21.5 C" in report
+    assert "Switch: off" not in report
+    assert "Confirmed switch after write" not in report
 
 
 async def test_unconfirmed_write_fails(monkeypatch: pytest.MonkeyPatch) -> None:
