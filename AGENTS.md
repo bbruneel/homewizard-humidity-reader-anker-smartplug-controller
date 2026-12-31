@@ -26,6 +26,8 @@ Use humidity-plug-specific names so this can run beside the EnergyID apps on one
 - Install dir: `/var/lib/humidity-plug-controller`
 - Log file: `/var/log/humidity-plug-controller/humidity-plug-controller.log`
 - systemd: `humidity-plug-controller.service` (long-running, no timer)
+- Service user: `humidity-plug`
+- Deploy guide: [DEPLOYMENT.md](DEPLOYMENT.md)
 
 Never reuse `energyid-monitor` or `energyid-solarbank-monitor` paths, CLI names, or units.
 
@@ -43,6 +45,7 @@ Never reuse `energyid-monitor` or `energyid-solarbank-monitor` paths, CLI names,
 ```
 scripts/test_humidity.py         live cloud probe
 scripts/test_plug.py             live Modbus probe; writes only with --write
+scripts/deploy.sh                Pi install; does not start the service
 src/humidity_plug_controller/
   __main__.py                    python -m humidity_plug_controller
   config.py
@@ -125,6 +128,9 @@ uv run python scripts/test_plug.py --write off
 
 # Phase 5 controller tests use fake humidity samples and a fake plug.
 # Do not start the daemon from unit tests against a live plug.
+
+# Phase 6 Pi install. The script does not start the service.
+# ./scripts/deploy.sh
 ```
 
 Python: **3.11+**. Package manager: **uv**.

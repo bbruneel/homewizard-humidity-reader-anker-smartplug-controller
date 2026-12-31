@@ -246,13 +246,15 @@ Status: implemented. The map lives at `src/humidity_plug_controller/devices/smar
 - systemd unit for the Pi
 - Tests for policy decisions with fake humidity samples; no live devices
 
-Status: implemented. `controller.py` applies the humidity band, minimum on and off times, stale handling, and manual-override wait. A stale off can turn the plug off before the minimum on time. The stale check keeps running while cloud discovery is failing. A decision that fails because the plug cannot be read or a write is not confirmed is retried on that timer. An online-only cloud patch, or a repeated state with the same humidity, temperature, and battery, does not count as a new humidity reading. The daemon stays running, retries a failed plug start or cloud discovery, confirms writes through the plug client, and stops on SIGINT or SIGTERM. The systemd unit is `systemd/humidity-plug-controller.service`. Policy tests use fake humidity samples and a fake plug. Deploy docs are still phase 6.
+Status: implemented. `controller.py` applies the humidity band, minimum on and off times, stale handling, and manual-override wait. A stale off can turn the plug off before the minimum on time. The stale check keeps running while cloud discovery is failing. A decision that fails because the plug cannot be read or a write is not confirmed is retried on that timer. An online-only cloud patch, or a repeated state with the same humidity, temperature, and battery, does not count as a new humidity reading. The daemon stays running, retries a failed plug start or cloud discovery, confirms writes through the plug client, and stops on SIGINT or SIGTERM. The systemd unit is `systemd/humidity-plug-controller.service`. Policy tests use fake humidity samples and a fake plug.
 
 ### 6. Docs and deploy
 
 - README: pairing reminder, Modbus enable steps, env vars, probe commands, systemd
 - `DEPLOYMENT.md` with install paths that do not clash with `energyid-monitor` or `energyid-solarbank-monitor`
 - Note the unofficial cloud risk and the later local-API swap
+
+Status: implemented. The README covers pairing, Modbus enable, env vars, probes, and systemd. `DEPLOYMENT.md` and `scripts/deploy.sh` install to `/var/lib/humidity-plug-controller` with log directory `/var/log/humidity-plug-controller` and unit `humidity-plug-controller.service`. Those paths stay separate from `energyid-monitor` and `energyid-solarbank-monitor`. The service runs as `humidity-plug` and is not started by the deploy script. The unofficial cloud risk and the later swap of `homewizard_thm.py` are documented.
 
 ## Out of scope
 
