@@ -58,7 +58,8 @@ def main(argv: list[str] | None = None) -> None:
 
     logger.error(
         "The control loop is not implemented yet. "
-        "The humidity client can stay connected; plug control comes later. "
+        "The humidity client and plug client are available; "
+        "automatic plug control comes later. "
         "See PLAN.md."
     )
     raise SystemExit(2)

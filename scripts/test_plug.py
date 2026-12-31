@@ -1,7 +1,10 @@
 """Live Anker Smart Plug Gen 2 probe.
 
-The default run only reads model, firmware, switch status, and power.
-A switch write happens only when --write is passed.
+The default run reads the YAML register map and prints model, firmware,
+switch status, power, and the other decoded measurements.
+A switch write happens only when --write is passed. After a write, the
+probe reads the plug again and prints previous and new values for the
+switch, power, voltage, current, energy, and temperature.
 
 Usage, from the project root. HomeWizard credentials are not required:
 
@@ -35,7 +38,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--write",
         choices=("on", "off"),
-        help="Write the plug switch, then confirm register 30029. Off by default.",
+        help=(
+            "Write the plug switch, confirm register 30029, then print "
+            "previous and new readings. Off by default."
+        ),
     )
     parser.add_argument(
         "--function-code",
