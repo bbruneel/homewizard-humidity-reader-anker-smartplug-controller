@@ -1,9 +1,9 @@
 """Smart Plug Gen 2 Modbus client.
 
 The YAML file is a static register map. Live switch state is read from the
-plug and kept in memory. Phase 4 reads status and writes on/off. The control
-loop is phase 5. A live write happens only when the probe script is called
-with --write.
+plug and kept in memory. The client reads status and writes on/off. The
+controller uses this client for automatic writes. A manual live write still
+happens only when the probe script is called with --write.
 """
 
 from __future__ import annotations

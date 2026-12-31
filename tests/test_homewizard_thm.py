@@ -69,6 +69,45 @@ def test_snapshot_ignores_messages_without_readings() -> None:
     assert snapshot_from_message("meter-1", {"device": "meter-1", "state": {}}) is None
 
 
+def test_online_only_patch_is_not_a_measurement_update() -> None:
+    client = HomeWizardThmClient("user@example.com", "secret")
+    first = client.handle_message(
+        "meter-1",
+        {
+            "device": "meter-1",
+            "online": True,
+            "state": {
+                "active_temperature_ext_c": 21.2,
+                "active_humidity_pct": 58.0,
+                "battery": "medium",
+            },
+        },
+    )
+    repeated = client.handle_message(
+        "meter-1",
+        {
+            "type": "json_patch",
+            "device": "meter-1",
+            "patch": [{"op": "replace", "path": "/online", "value": False}],
+        },
+    )
+    changed = client.handle_message(
+        "meter-1",
+        {
+            "type": "json_patch",
+            "device": "meter-1",
+            "patch": [
+                {"op": "replace", "path": "/state/active_humidity_pct", "value": 58.0}
+            ],
+        },
+    )
+
+    assert first is not None and first.measurement_update is True
+    assert repeated is not None and repeated.measurement_update is False
+    assert repeated.online is False
+    assert changed is not None and changed.measurement_update is True
+
+
 def test_apply_patch_updates_humidity_and_online() -> None:
     message = {
         "device": "meter-1",
