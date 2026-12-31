@@ -105,7 +105,7 @@ HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller
 
 On the Pi, install with `scripts/deploy.sh` as described in [DEPLOYMENT.md](DEPLOYMENT.md). The unit is `humidity-plug-controller.service`. It stays running. It is not a timer.
 
-The install directory is `/var/lib/humidity-plug-controller`, the log file is `/var/log/humidity-plug-controller/humidity-plug-controller.log`, and the service user is `humidity-plug`. These names stay separate from `energyid-monitor` and `energyid-solarbank-monitor`.
+The install directory is `/var/lib/humidity-plug-controller`, the log file is `/var/log/humidity-plug-controller/humidity-plug-controller.log`, and the service user is `humidity-plug`. These names stay separate from `energyid-monitor` and `energyid-solarbank-monitor`. With console logging left at the default `false`, follow the controller in that log file. The journal shows unit start, stop, and process errors.
 
 The deploy script installs the unit and does not start it. Start it only after the probes succeed and the attached load is confirmed:
 

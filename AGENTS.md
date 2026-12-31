@@ -28,6 +28,7 @@ Use humidity-plug-specific names so this can run beside the EnergyID apps on one
 - systemd: `humidity-plug-controller.service` (long-running, no timer)
 - Service user: `humidity-plug`
 - Deploy guide: [DEPLOYMENT.md](DEPLOYMENT.md)
+- With `HUMIDITY_PLUG_CONSOLE_LOGGING=false`, read controller logs from the log file. The journal does not contain those lines.
 
 Never reuse `energyid-monitor` or `energyid-solarbank-monitor` paths, CLI names, or units.
 

@@ -254,7 +254,7 @@ Status: implemented. `controller.py` applies the humidity band, minimum on and o
 - `DEPLOYMENT.md` with install paths that do not clash with `energyid-monitor` or `energyid-solarbank-monitor`
 - Note the unofficial cloud risk and the later local-API swap
 
-Status: implemented. The README covers pairing, Modbus enable, env vars, probes, and systemd. `DEPLOYMENT.md` and `scripts/deploy.sh` install to `/var/lib/humidity-plug-controller` with log directory `/var/log/humidity-plug-controller` and unit `humidity-plug-controller.service`. Those paths stay separate from `energyid-monitor` and `energyid-solarbank-monitor`. The service runs as `humidity-plug` and is not started by the deploy script. The unofficial cloud risk and the later swap of `homewizard_thm.py` are documented.
+Status: implemented. The README covers pairing, Modbus enable, env vars, probes, and systemd. `DEPLOYMENT.md` and `scripts/deploy.sh` install to `/var/lib/humidity-plug-controller` with log directory `/var/log/humidity-plug-controller` and unit `humidity-plug-controller.service`. Those paths stay separate from `energyid-monitor` and `energyid-solarbank-monitor`. The service runs as `humidity-plug` and is not started by the deploy script. A manual reinstall keeps an existing service user and `.env`. Manual `uv` commands use the binary found in the login shell, because root often cannot see a user install of `uv`. With console logging left off, controller lines are in the log file; the journal shows unit lifecycle and process errors. The unofficial cloud risk and the later swap of `homewizard_thm.py` are documented.
 
 ## Out of scope
 

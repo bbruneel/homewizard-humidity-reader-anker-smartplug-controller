@@ -56,23 +56,35 @@ Set `HOMEWIZARD_EMAIL`, `HOMEWIZARD_PASSWORD`, and `ANKER_PLUG_HOST`. Set `HOMEW
 
 ## Manual install
 
-Run these commands from the repository checkout:
+Run these commands from the repository checkout. Create the `humidity-plug` user only when it does not already exist. Copy `env.example` to `.env` only when `.env` is missing, so a later reinstall keeps the filled-in credentials and plug address.
+
+`uv` is often installed only for the login user, for example in `~/.local/bin`. Root does not search that directory, so `sudo uv` can fail with `uv: command not found`. Call the `uv` binary found in the current shell.
 
 ```bash
-sudo useradd --system --home /var/lib/humidity-plug-controller --shell /usr/sbin/nologin humidity-plug
+if ! id -u humidity-plug >/dev/null 2>&1; then
+  sudo useradd --system --home /var/lib/humidity-plug-controller --shell /usr/sbin/nologin humidity-plug
+fi
 sudo mkdir -p /var/lib/humidity-plug-controller/scripts /var/log/humidity-plug-controller
 sudo cp -a src pyproject.toml uv.lock env.example README.md /var/lib/humidity-plug-controller/
 sudo cp scripts/test_humidity.py scripts/test_plug.py /var/lib/humidity-plug-controller/scripts/
-sudo uv venv /var/lib/humidity-plug-controller/.venv
-sudo uv pip install --python /var/lib/humidity-plug-controller/.venv/bin/python /var/lib/humidity-plug-controller
-sudo cp env.example /var/lib/humidity-plug-controller/.env
+if command -v uv >/dev/null; then
+  UV_BIN="$(command -v uv)"
+  sudo "$UV_BIN" venv /var/lib/humidity-plug-controller/.venv
+  sudo "$UV_BIN" pip install --python /var/lib/humidity-plug-controller/.venv/bin/python /var/lib/humidity-plug-controller
+else
+  sudo python3 -m venv /var/lib/humidity-plug-controller/.venv
+  sudo /var/lib/humidity-plug-controller/.venv/bin/pip install /var/lib/humidity-plug-controller
+fi
+if ! sudo test -f /var/lib/humidity-plug-controller/.env; then
+  sudo cp env.example /var/lib/humidity-plug-controller/.env
+fi
 sudo cp systemd/humidity-plug-controller.service /etc/systemd/system/
 sudo chown -R humidity-plug:humidity-plug /var/lib/humidity-plug-controller /var/log/humidity-plug-controller
 sudo chmod 600 /var/lib/humidity-plug-controller/.env
 sudo systemctl daemon-reload
 ```
 
-Edit `.env` before the first start.
+Edit `.env` before the first start. A reinstall should leave that file in place.
 
 ## Probes before automatic writes
 
@@ -98,9 +110,10 @@ The unit is long-running:
 ```bash
 sudo systemctl enable --now humidity-plug-controller.service
 sudo systemctl status humidity-plug-controller.service
-sudo journalctl -u humidity-plug-controller.service -f
 tail -f /var/log/humidity-plug-controller/humidity-plug-controller.log
 ```
+
+With the default `HUMIDITY_PLUG_CONSOLE_LOGGING=false`, the controller writes humidity decisions and plug actions to the log file. `journalctl -u humidity-plug-controller.service` shows unit start, stop, and process errors. It does not show those controller lines unless console logging is turned on.
 
 Stop it with:
 
