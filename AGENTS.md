@@ -101,8 +101,11 @@ uv run black .
 uv run isort .
 uv run flake8 . --max-line-length=127 --exclude=.venv,venv,__pycache__,.eggs,*.egg,dist,build
 
-# Phase 1: validate configuration only
+# Validate configuration only
 HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller --check-config
+
+# Phase 5: keep the control loop running. This writes the plug.
+# HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller
 
 # Live probes (phase 2)
 uv run python scripts/test_humidity.py
@@ -111,11 +114,14 @@ uv run python scripts/test_plug.py  # plug address only; no HomeWizard login
 uv run python scripts/test_plug.py --write off
 
 # Phase 3 humidity client lives in homewizard_thm.py.
-# Unit tests use a fake cloud only. The daemon that keeps it running is phase 5.
+# Unit tests use a fake cloud only.
 
 # Phase 4 plug client loads devices/smart_plug_gen2.yaml.
-# Unit tests decode fixture registers only. A live switch write stays behind:
+# Unit tests decode fixture registers only. A manual live switch write stays behind:
 # uv run python scripts/test_plug.py --write off
+
+# Phase 5 controller tests use fake humidity samples and a fake plug.
+# Do not start the daemon from unit tests against a live plug.
 ```
 
 Python: **3.11+**. Package manager: **uv**.

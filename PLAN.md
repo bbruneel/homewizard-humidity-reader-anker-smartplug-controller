@@ -212,7 +212,7 @@ Never commit `.env`, passwords, tokens, live IPs from a real home, or serial num
 - README that points here
 - Offline unit-test harness
 
-Status: implemented. Configuration loading, secret-safe logging, and offline tests are in the repository. Phases 2 through 4 build on this skeleton. The control loop is still phase 5.
+Status: implemented. Configuration loading, secret-safe logging, and offline tests are in the repository. Phases 2 through 5 build on this skeleton.
 
 ### 2. Live probes
 
@@ -228,7 +228,7 @@ Status: implemented. The cloud does not publish a separate last-update field, so
 - Tests with recorded/fake messages: full state, JSON patch, auth failure, reconnect
 - No real HomeWizard account in unit tests
 
-Status: implemented. `homewizard_thm.py` keeps the WebSocket open, applies full state messages and JSON patches, refreshes the access token, and reconnects with backoff. Heartbeat frames keep the socket alive and do not count as meter updates, so a quiet socket still refreshes the token and resubscribes from elapsed time. Backoff resets after a successful subscription. Offline tests cover full state, JSON patch, auth failure, reconnect, token refresh, and idle resubscribe, including while heartbeats continue. The control loop is still phase 5.
+Status: implemented. `homewizard_thm.py` keeps the WebSocket open, applies full state messages and JSON patches, refreshes the access token, and reconnects with backoff. Heartbeat frames keep the socket alive and do not count as meter updates, so a quiet socket still refreshes the token and resubscribes from elapsed time. Backoff resets after a successful subscription. Offline tests cover full state, JSON patch, auth failure, reconnect, token refresh, and idle resubscribe, including while heartbeats continue.
 
 ### 4. Plug client
 
@@ -237,7 +237,7 @@ Status: implemented. `homewizard_thm.py` keeps the WebSocket open, applies full 
 - Decode tests with fixture registers
 - Live write test only through the probe script
 
-Status: implemented. The map lives at `src/humidity_plug_controller/devices/smart_plug_gen2.yaml` and is a static translation table, not a store of live plug state. The client reads the official batch ranges as input registers first. If a batch read fails or returns an unusable block, it retries the mapped quantities individually, then tries holding registers. A usable reading needs a model, firmware, and line voltage, so a blank status block is not accepted as switch off. Writes stay on the probe `--write` path until the controller exists. A write probe rereads the plug and prints previous and new switch, power, voltage, current, energy, and temperature. Decode tests use fixture registers. The serial-number field is in the map and is not printed or kept. The control loop is still phase 5.
+Status: implemented. The map lives at `src/humidity_plug_controller/devices/smart_plug_gen2.yaml` and is a static translation table, not a store of live plug state. The client reads the official batch ranges as input registers first. If a batch read fails or returns an unusable block, it retries the mapped quantities individually, then tries holding registers. A usable reading needs a model, firmware, and line voltage, so a blank status block is not accepted as switch off. A manual live write stays on the probe `--write` path. The controller uses the same client for automatic writes. A write probe rereads the plug and prints previous and new switch, power, voltage, current, energy, and temperature. Decode tests use fixture registers. The serial-number field is in the map and is not printed or kept.
 
 ### 5. Controller and daemon
 
@@ -245,6 +245,8 @@ Status: implemented. The map lives at `src/humidity_plug_controller/devices/smar
 - `python -m humidity_plug_controller` stays running
 - systemd unit for the Pi
 - Tests for policy decisions with fake humidity samples; no live devices
+
+Status: implemented. `controller.py` applies the humidity band, minimum on and off times, stale handling, and manual-override wait. A stale off can turn the plug off before the minimum on time. The daemon stays running, retries a failed plug start or cloud discovery, confirms writes through the plug client, and stops on SIGINT or SIGTERM. The systemd unit is `systemd/humidity-plug-controller.service`. Policy tests use fake humidity samples and a fake plug. Deploy docs are still phase 6.
 
 ### 6. Docs and deploy
 

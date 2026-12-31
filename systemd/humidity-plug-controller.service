@@ -1,0 +1,15 @@
+[Unit]
+Description=HomeWizard humidity reader and Anker smart plug controller
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/var/lib/humidity-plug-controller
+EnvironmentFile=/var/lib/humidity-plug-controller/.env
+ExecStart=/var/lib/humidity-plug-controller/.venv/bin/humidity-plug-controller
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

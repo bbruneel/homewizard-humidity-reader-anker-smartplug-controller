@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import signal
 import sys
 
 from loguru import logger
 
 from humidity_plug_controller import __version__
-from humidity_plug_controller.config import ConfigError, load_settings
+from humidity_plug_controller.config import ConfigError, Settings, load_settings
+from humidity_plug_controller.controller import run_controller
 from humidity_plug_controller.logging_config import setup_logging
 
 
@@ -33,8 +36,19 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+async def _run_daemon(settings: Settings) -> None:
+    """Run the controller until SIGINT or SIGTERM."""
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(signum, stop.set)
+    logger.info("Starting humidity plug controller")
+    await run_controller(settings, stop_event=stop)
+    logger.info("Humidity plug controller stopped")
+
+
 def main(argv: list[str] | None = None) -> None:
-    """Validate configuration and report skeleton status."""
+    """Validate configuration and run the humidity control loop."""
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -56,13 +70,7 @@ def main(argv: list[str] | None = None) -> None:
         logger.info("Configuration check passed")
         return
 
-    logger.error(
-        "The control loop is not implemented yet. "
-        "The humidity client and plug client are available; "
-        "automatic plug control comes later. "
-        "See PLAN.md."
-    )
-    raise SystemExit(2)
+    asyncio.run(_run_daemon(settings))
 
 
 if __name__ == "__main__":
