@@ -15,7 +15,11 @@ from humidity_plug_controller.controller import (
     desired_switch,
     run_controller,
 )
-from humidity_plug_controller.homewizard_thm import CloudDevice, MeterSnapshot
+from humidity_plug_controller.homewizard_thm import (
+    CloudDevice,
+    HomeWizardCloudError,
+    MeterSnapshot,
+)
 
 
 def _settings(**overrides: str) -> Settings:
@@ -50,6 +54,7 @@ class FakePlug:
         self.writes: list[bool] = []
         self.connected = False
         self.fail_write = False
+        self.fail_read = False
 
     async def connect(self) -> None:
         self.connected = True
@@ -58,6 +63,8 @@ class FakePlug:
         self.connected = False
 
     async def read_status(self) -> PlugStatus:
+        if self.fail_read:
+            raise PlugProbeError("plug read failed")
         return _status(self.switch_on)
 
     async def set_switch(self, turn_on: bool) -> bool:
@@ -82,6 +89,8 @@ def _snapshot(
     clock: Clock,
     humidity: float | None,
     temperature: float | None = 21.0,
+    *,
+    measurement_update: bool = True,
 ) -> MeterSnapshot:
     return MeterSnapshot(
         device_id="meter-1",
@@ -90,6 +99,7 @@ def _snapshot(
         battery="medium",
         online=False,
         received_at=clock.wall,
+        measurement_update=measurement_update,
     )
 
 
@@ -330,3 +340,67 @@ async def test_daemon_acts_on_fake_humidity_and_stops() -> None:
 
     assert plug.writes == [True]
     assert plug.connected is False
+
+
+@pytest.mark.asyncio
+async def test_failed_plug_read_is_retried_without_a_new_reading() -> None:
+    plug = FakePlug(switch_on=False)
+    clock = Clock()
+    controller = await _started(plug, clock)
+    plug.fail_read = True
+
+    await controller.handle_snapshot(_snapshot(clock, 70.0))
+    assert plug.writes == []
+
+    plug.fail_read = False
+    await controller.check_stale()
+
+    assert plug.writes == [True]
+    assert plug.switch_on is True
+
+
+@pytest.mark.asyncio
+async def test_repeated_reading_does_not_refresh_the_stale_timer() -> None:
+    plug = FakePlug(switch_on=False)
+    clock = Clock()
+    controller = await _started(plug, clock)
+    await controller.handle_snapshot(_snapshot(clock, 70.0))
+    assert plug.switch_on is True
+
+    clock.advance(10_800)
+    await controller.handle_snapshot(_snapshot(clock, 70.0, measurement_update=False))
+    await controller.check_stale()
+
+    assert plug.writes == [True, False]
+
+
+@pytest.mark.asyncio
+async def test_stale_action_runs_while_cloud_discovery_fails() -> None:
+    plug = FakePlug(switch_on=True)
+    stop = asyncio.Event()
+
+    class DownCloud:
+        async def list_meters(self) -> list[CloudDevice]:
+            raise HomeWizardCloudError("cloud unavailable")
+
+        async def follow(self, device_id, on_update=None, stop_event=None) -> None:
+            raise AssertionError("discovery should not reach follow")
+
+    task = asyncio.create_task(
+        run_controller(
+            _settings(STALE_AFTER_SECONDS="1"),
+            humidity_client=DownCloud(),
+            plug=plug,
+            stop_event=stop,
+            stale_check_seconds=0.05,
+            retry_delay_seconds=0.05,
+        )
+    )
+    deadline = asyncio.get_running_loop().time() + 2
+    while plug.switch_on and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.05)
+    stop.set()
+    await asyncio.wait_for(task, timeout=2)
+
+    assert plug.writes == [False]
+    assert plug.switch_on is False

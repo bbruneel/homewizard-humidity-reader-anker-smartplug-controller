@@ -82,6 +82,7 @@ class MeterSnapshot:
     battery: str | None
     online: bool | None
     received_at: datetime
+    measurement_update: bool = True
 
 
 def select_meter(devices: list[CloudDevice], device_id: str | None) -> CloudDevice:
@@ -119,8 +120,37 @@ def _as_float(value: Any) -> float | None:
         return None
 
 
+MEASUREMENT_KEYS = (KEY_TEMPERATURE, KEY_HUMIDITY, KEY_BATTERY)
+
+
+def _measurement_values(message: dict[str, Any] | None) -> tuple[Any, Any, Any]:
+    if not message or not isinstance(message.get("state"), dict):
+        return (None, None, None)
+    state = message["state"]
+    battery = state.get(KEY_BATTERY)
+    return (
+        _as_float(state.get(KEY_TEMPERATURE)),
+        _as_float(state.get(KEY_HUMIDITY)),
+        None if battery is None else str(battery),
+    )
+
+
+def patch_touches_measurement(patch: list[Any]) -> bool:
+    """Return True when a JSON patch writes humidity, temperature, or battery."""
+    for operation in patch:
+        if not isinstance(operation, dict):
+            continue
+        leaf = str(operation.get("path", "")).rstrip("/").split("/")[-1]
+        if leaf in MEASUREMENT_KEYS:
+            return True
+    return False
+
+
 def snapshot_from_message(
-    device_id: str, message: dict[str, Any], received_at: datetime | None = None
+    device_id: str,
+    message: dict[str, Any],
+    received_at: datetime | None = None,
+    measurement_update: bool = True,
 ) -> MeterSnapshot | None:
     """Build a snapshot from a full cloud device message."""
     state = message.get("state")
@@ -141,6 +171,7 @@ def snapshot_from_message(
         battery=None if battery is None else str(battery),
         online=online if isinstance(online, bool) else None,
         received_at=received_at or datetime.now(timezone.utc),
+        measurement_update=measurement_update,
     )
 
 
@@ -349,18 +380,27 @@ class HomeWizardThmClient:
         """Update stored state from one cloud message and return a snapshot."""
         if payload.get("device") != device_id:
             return None
+        previous = self._messages.get(device_id)
         if payload.get("type") == "json_patch":
-            current = self._messages.get(device_id)
-            if current is None:
+            if previous is None:
                 return None
-            apply_patch(current, payload.get("patch") or [])
-            message = current
+            patch = payload.get("patch") or []
+            apply_patch(previous, patch)
+            message = previous
+            # An online-only patch repeats the stored humidity. That is not a
+            # new meter reading, so the controller must not treat it as one.
+            measurement_update = patch_touches_measurement(patch)
         elif isinstance(payload.get("state"), dict):
             message = copy.deepcopy(payload)
             self._messages[device_id] = message
+            measurement_update = previous is None or _measurement_values(
+                message
+            ) != _measurement_values(previous)
         else:
             return None
-        snapshot = snapshot_from_message(device_id, message)
+        snapshot = snapshot_from_message(
+            device_id, message, measurement_update=measurement_update
+        )
         if snapshot is None:
             return None
         self.latest = snapshot

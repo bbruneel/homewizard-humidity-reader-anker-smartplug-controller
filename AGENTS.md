@@ -90,6 +90,9 @@ From [anker-charging/ha-anker-solix-official](https://github.com/anker-charging/
 - Stale readings: default `STALE_ACTION=off`
 - Minimum on/off time: 15 minutes
 - Act on new humidity updates, plus a stale check
+- Keep the stale check running while cloud discovery is failing
+- Retry a plug decision on the stale-check timer when the plug read or write confirmation fails
+- Do not treat an online-only cloud patch, or a repeated state with the same humidity, temperature, and battery, as a new humidity reading
 - Temperature is logged; it is not part of the first control loop
 
 ## Commands

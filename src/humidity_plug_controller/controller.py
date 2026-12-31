@@ -161,6 +161,8 @@ class HumidityController:
         self.started_at: datetime | None = None
         self.last_temperature_c: float | None = None
         self.override_pending = False
+        self._pending: tuple[float | None, bool, bool] | None = None
+        self._stale_logged = False
         self._lock = asyncio.Lock()
 
     async def start(self) -> None:
@@ -191,26 +193,61 @@ class HumidityController:
         """Log one meter reading and act when it carries a new humidity value."""
         async with self._lock:
             self._log_reading(snapshot)
+            if snapshot.humidity_pct is not None and not snapshot.measurement_update:
+                logger.info(
+                    "Ignoring cloud update that repeated the last meter reading"
+                )
+                return
             if snapshot.humidity_pct is None:
-                await self._apply(humidity_pct=None, stale=True, honor_override=False)
+                await self._remember_and_apply(
+                    humidity_pct=None, stale=True, honor_override=False
+                )
                 return
             self.last_humidity_at = snapshot.received_at
-            await self._apply(
+            self._stale_logged = False
+            await self._remember_and_apply(
                 humidity_pct=snapshot.humidity_pct,
                 stale=False,
                 honor_override=True,
             )
 
     async def check_stale(self) -> None:
-        """Apply the stale action when the last humidity reading is too old."""
+        """Apply the stale action, or retry a decision the plug could not take."""
         async with self._lock:
-            if not self.humidity_is_stale():
+            if self.humidity_is_stale():
+                if not self._stale_logged:
+                    logger.warning(
+                        "Humidity reading is stale after {} seconds",
+                        self.settings.stale_after_seconds,
+                    )
+                    self._stale_logged = True
+                await self._remember_and_apply(
+                    humidity_pct=None, stale=True, honor_override=False
+                )
                 return
-            logger.warning(
-                "Humidity reading is stale after {} seconds",
-                self.settings.stale_after_seconds,
-            )
-            await self._apply(humidity_pct=None, stale=True, honor_override=False)
+            if self._pending is not None:
+                humidity_pct, stale, honor_override = self._pending
+                logger.info("Retrying a plug decision that did not finish")
+                await self._remember_and_apply(
+                    humidity_pct=humidity_pct,
+                    stale=stale,
+                    honor_override=honor_override,
+                )
+
+    async def _remember_and_apply(
+        self,
+        *,
+        humidity_pct: float | None,
+        stale: bool,
+        honor_override: bool,
+    ) -> None:
+        self._pending = (humidity_pct, stale, honor_override)
+        if await self._apply(
+            humidity_pct=humidity_pct,
+            stale=stale,
+            honor_override=honor_override,
+        ):
+            self._pending = None
 
     def _log_reading(self, snapshot: MeterSnapshot) -> None:
         temperature = (
@@ -249,12 +286,12 @@ class HumidityController:
         humidity_pct: float | None,
         stale: bool,
         honor_override: bool,
-    ) -> None:
+    ) -> bool:
         try:
             status = await self.plug.read_status()
         except PlugProbeError as exc:
             logger.error("Could not read plug before a control decision: {}", exc)
-            return
+            return False
 
         observed = status.switch_on
         if self.switch_on is not None and observed != self.switch_on:
@@ -270,7 +307,7 @@ class HumidityController:
                 logger.warning(
                     "Waiting for the next humidity update before forcing a command"
                 )
-                return
+                return True
 
         self.switch_on = observed
         if self.override_pending and honor_override:
@@ -288,20 +325,20 @@ class HumidityController:
             logger.info(
                 "Holding plug {}: {}", "on" if observed else "off", decision.reason
             )
-            return
-        await self._write(decision)
+            return True
+        return await self._write(decision)
 
-    async def _write(self, decision: SwitchDecision) -> None:
+    async def _write(self, decision: SwitchDecision) -> bool:
         assert decision.turn_on is not None
         target = "on" if decision.turn_on else "off"
         try:
             confirmed = await self.plug.set_switch(decision.turn_on)
         except PlugProbeError as exc:
             logger.error("Plug write to {} was not confirmed: {}", target, exc)
-            return
+            return False
         if confirmed != decision.turn_on:
             logger.error("Plug write to {} returned an unexpected confirmation", target)
-            return
+            return False
         self.switch_on = confirmed
         self.state_changed_at = self._monotonic()
         logger.info("Plug switch set to {}: {}", target, decision.reason)
@@ -309,12 +346,13 @@ class HumidityController:
             status = await self.plug.read_status()
         except PlugProbeError as exc:
             logger.warning("Plug switched, but the follow-up read failed: {}", exc)
-            return
+            return True
         logger.info(
             "Plug after write: switch {}, power {:.1f} W",
             "on" if status.switch_on else "off",
             status.power_w,
         )
+        return True
 
 
 async def run_controller(
@@ -357,42 +395,80 @@ async def run_controller(
         if stop.is_set():
             return
 
-        while not stop.is_set():
-            try:
-                meters = await client.list_meters()
-                selected = select_meter(meters, settings.homewizard_device_id)
-            except (HomeWizardCloudError, HomeWizardAuthError) as exc:
-                logger.error("Humidity meter discovery failed: {}", exc)
-                await _wait_or_stop(stop, retry_delay_seconds)
-                continue
-
-            logger.info("Controlling plug from humidity meter {}", selected.device_id)
-            follow_task = asyncio.create_task(
-                client.follow(selected.device_id, on_update, stop)
+        stale_task = asyncio.create_task(
+            _stale_loop(controller, stop, stale_check_seconds)
+        )
+        try:
+            await _run_subscription_loop(
+                client,
+                controller,
+                settings,
+                updates,
+                on_update,
+                stop,
+                retry_delay_seconds,
             )
+        finally:
+            stale_task.cancel()
             try:
-                await _control_loop(
-                    controller,
-                    updates,
-                    stop,
-                    follow_task,
-                    stale_check_seconds,
-                )
-            finally:
-                if not follow_task.done():
-                    follow_task.cancel()
-                try:
-                    await follow_task
-                except asyncio.CancelledError:
-                    pass
-                except Exception as exc:
-                    logger.error("Humidity subscription stopped: {}", exc)
-            if not stop.is_set():
-                await _wait_or_stop(stop, retry_delay_seconds)
+                await stale_task
+            except asyncio.CancelledError:
+                pass
     finally:
         await controller.close()
         if isinstance(owned_client, HomeWizardThmClient):
             await owned_client.__aexit__(None, None, None)
+
+
+async def _run_subscription_loop(
+    client: HumidityPort,
+    controller: HumidityController,
+    settings: Settings,
+    updates: asyncio.Queue[MeterSnapshot],
+    on_update: Callable[[MeterSnapshot], None],
+    stop: asyncio.Event,
+    retry_delay_seconds: float,
+) -> None:
+    """Discover the meter and follow it until stopped."""
+    while not stop.is_set():
+        try:
+            meters = await client.list_meters()
+            selected = select_meter(meters, settings.homewizard_device_id)
+        except (HomeWizardCloudError, HomeWizardAuthError) as exc:
+            logger.error("Humidity meter discovery failed: {}", exc)
+            await _wait_or_stop(stop, retry_delay_seconds)
+            continue
+
+        logger.info("Controlling plug from humidity meter {}", selected.device_id)
+        follow_task = asyncio.create_task(
+            client.follow(selected.device_id, on_update, stop)
+        )
+        try:
+            await _control_loop(controller, updates, stop, follow_task)
+        finally:
+            if not follow_task.done():
+                follow_task.cancel()
+            try:
+                await follow_task
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                logger.error("Humidity subscription stopped: {}", exc)
+        if not stop.is_set():
+            await _wait_or_stop(stop, retry_delay_seconds)
+
+
+async def _stale_loop(
+    controller: HumidityController,
+    stop: asyncio.Event,
+    stale_check_seconds: float,
+) -> None:
+    """Keep stale handling running even while the cloud subscription is down."""
+    while not stop.is_set():
+        await _wait_or_stop(stop, stale_check_seconds)
+        if stop.is_set():
+            return
+        await controller.check_stale()
 
 
 async def _control_loop(
@@ -400,21 +476,16 @@ async def _control_loop(
     updates: asyncio.Queue[MeterSnapshot],
     stop: asyncio.Event,
     follow_task: asyncio.Task[None],
-    stale_check_seconds: float,
 ) -> None:
-    next_stale_check = time.monotonic() + stale_check_seconds
     while True:
         if not updates.empty():
             await controller.handle_snapshot(updates.get_nowait())
             continue
         if stop.is_set() or follow_task.done():
             return
-        timeout = max(0.0, next_stale_check - time.monotonic())
         try:
-            snapshot = await asyncio.wait_for(updates.get(), timeout=timeout)
+            snapshot = await asyncio.wait_for(updates.get(), timeout=1.0)
         except TimeoutError:
-            await controller.check_stale()
-            next_stale_check = time.monotonic() + stale_check_seconds
             continue
         await controller.handle_snapshot(snapshot)
 

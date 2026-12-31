@@ -246,7 +246,7 @@ Status: implemented. The map lives at `src/humidity_plug_controller/devices/smar
 - systemd unit for the Pi
 - Tests for policy decisions with fake humidity samples; no live devices
 
-Status: implemented. `controller.py` applies the humidity band, minimum on and off times, stale handling, and manual-override wait. A stale off can turn the plug off before the minimum on time. The daemon stays running, retries a failed plug start or cloud discovery, confirms writes through the plug client, and stops on SIGINT or SIGTERM. The systemd unit is `systemd/humidity-plug-controller.service`. Policy tests use fake humidity samples and a fake plug. Deploy docs are still phase 6.
+Status: implemented. `controller.py` applies the humidity band, minimum on and off times, stale handling, and manual-override wait. A stale off can turn the plug off before the minimum on time. The stale check keeps running while cloud discovery is failing. A decision that fails because the plug cannot be read or a write is not confirmed is retried on that timer. An online-only cloud patch, or a repeated state with the same humidity, temperature, and battery, does not count as a new humidity reading. The daemon stays running, retries a failed plug start or cloud discovery, confirms writes through the plug client, and stops on SIGINT or SIGTERM. The systemd unit is `systemd/humidity-plug-controller.service`. Policy tests use fake humidity samples and a fake plug. Deploy docs are still phase 6.
 
 ### 6. Docs and deploy
 
