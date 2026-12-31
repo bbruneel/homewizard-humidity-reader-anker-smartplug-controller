@@ -46,7 +46,7 @@ scripts/test_plug.py             live Modbus probe; writes only with --write
 src/humidity_plug_controller/
   __main__.py                    python -m humidity_plug_controller
   config.py
-  homewizard_thm.py              unofficial cloud client
+  homewizard_thm.py              unofficial cloud client, patches, refresh, reconnect
   anker_plug.py                  Smart Plug Gen 2 Modbus client + switch writes
   controller.py                  hysteresis / stale / min runtime policy
   logging_config.py
@@ -60,6 +60,8 @@ src/humidity_plug_controller/
 - Measures every 5 minutes; uploads about hourly, or immediately on ~1 °C or ~5 percentage-point humidity change
 - Fields: `active_temperature_ext_c`, `active_humidity_pct`, `battery` (text level)
 - `online: false` between uploads is normal; keep last values
+- The cloud socket uses a heartbeat. aiohttp restarts `receive()` timeouts when a ping or pong arrives, so a quiet meter must not be detected with one long receive timeout. Token refresh, idle resubscribe, and stop checks use elapsed time. Heartbeat frames are not meter updates
+- After a subscription succeeds, reconnect backoff starts over. A later auth rejection gets a fresh sign-in attempt
 - References: [antecransberg/homewizard-thm-cloud](https://github.com/antecransberg/homewizard-thm-cloud) for device behaviour, [MauroDruwel/homewizard-cloud](https://github.com/MauroDruwel/homewizard-cloud) for library shape. Reimplement; do not vendor either project.
 
 ## Plug facts
@@ -101,6 +103,9 @@ uv run python scripts/test_humidity.py
 uv run python scripts/test_plug.py  # plug address only; no HomeWizard login
 # Optional plug write, only after the read probe succeeds:
 uv run python scripts/test_plug.py --write off
+
+# Phase 3 humidity client lives in homewizard_thm.py.
+# Unit tests use a fake cloud only. The daemon that keeps it running is phase 5.
 ```
 
 Python: **3.11+**. Package manager: **uv**.

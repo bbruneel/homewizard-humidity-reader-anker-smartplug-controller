@@ -16,9 +16,9 @@ Humidity updates are slow: the meter measures every 5 minutes and usually upload
 
 ## Current status
 
-Phase 1 and the phase 2 live probes are in place. The long-running cloud client, plug control loop, and systemd service come in later phases from [PLAN.md](PLAN.md).
+Phase 1, the phase 2 live probes, and the phase 3 humidity client are in place. The humidity client can log in, stay subscribed, apply cloud updates, refresh its token, and reconnect. The plug control loop and systemd service come in later phases from [PLAN.md](PLAN.md).
 
-The probes can be run from this repository. Confirming the chosen meter and plug still has to happen on the actual LAN before automatic writes are enabled.
+The probes can be run from this repository. Automatic plug writes stay disabled until the controller phase.
 
 ## Setup
 
@@ -45,6 +45,8 @@ uv run python scripts/test_plug.py
 ```
 
 `scripts/test_humidity.py` signs in, lists Temperature Humidity Meters, and prints temperature, humidity, battery, and the time this probe received the cloud state. The cloud does not publish a separate last-update field. The humidity probe does not switch the plug.
+
+The same cloud client can keep the subscription open. It stores the latest full meter state, applies later JSON patches, renews the access token before it expires, and reconnects if the socket drops. Silence for about an hour is normal. Heartbeat traffic keeps that socket alive and is not treated as a meter update, so the client still refreshes the token and resubscribes while the meter is quiet. The control loop that switches the plug is not started yet.
 
 `scripts/test_plug.py` connects over Modbus and prints model, firmware, switch status, live power, and the register type that answered. It tries input registers first, then holding registers, because the official plug map leaves those ranges unspecified and the Anker integration parser treats unspecified ranges as input registers. A read with an empty model string is rejected, and auto mode then tries the other register type. Confirm that result on the live plug. A switch write happens only with `--write on` or `--write off`, and the probe then rereads register `30029`.
 

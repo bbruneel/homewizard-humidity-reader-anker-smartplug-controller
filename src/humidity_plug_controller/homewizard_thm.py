@@ -1,14 +1,17 @@
-"""Unofficial HomeWizard cloud access for the Temperature Humidity Meter.
+"""Unofficial HomeWizard cloud client for the Temperature Humidity Meter.
 
-Phase 2 uses this for a one-shot live probe: sign in, list meters, and read
-one state snapshot. The long-running WebSocket client belongs to phase 3.
+The phase 2 probe uses a one-shot snapshot. The long-running client keeps the
+WebSocket open, applies full state messages and JSON patches, refreshes the
+access token, and reconnects with backoff. A quiet socket is normal.
 """
 
 from __future__ import annotations
 
 import asyncio
+import copy
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -38,6 +41,18 @@ KEY_HUMIDITY = "active_humidity_pct"
 KEY_BATTERY = "battery"
 REQUEST_TIMEOUT = 30
 DEFAULT_SNAPSHOT_TIMEOUT = 30
+DEFAULT_TOKEN_LIFETIME = 3600.0
+TOKEN_RENEW_MARGIN = 300.0
+RECONNECT_DELAY_MIN = 5.0
+RECONNECT_DELAY_MAX = 300.0
+# The meter uploads about once an hour. Silence shorter than this is normal.
+WS_IDLE_TIMEOUT = 2 * 60 * 60
+WS_HEARTBEAT = 30.0
+# aiohttp restarts receive timeouts when a heartbeat ping or pong arrives.
+# Poll in short slices and decide idle time, token refresh, and stop from the clock.
+WS_POLL_INTERVAL = 1.0
+
+UpdateCallback = Callable[["MeterSnapshot"], None]
 
 
 class HomeWizardCloudError(Exception):
@@ -129,8 +144,35 @@ def snapshot_from_message(
     )
 
 
+def apply_patch(message: dict[str, Any], patch: list[Any]) -> None:
+    """Apply JSON Patch replace/add operations to a stored device message."""
+    for operation in patch:
+        if not isinstance(operation, dict):
+            continue
+        if operation.get("op") not in ("replace", "add"):
+            continue
+        parts = [
+            part.replace("~1", "/").replace("~0", "~")
+            for part in str(operation.get("path", "")).split("/")
+            if part
+        ]
+        if not parts:
+            continue
+        if parts[0] not in message and isinstance(message.get("state"), dict):
+            parts = ["state", *parts]
+        target: Any = message
+        for part in parts[:-1]:
+            if isinstance(target, dict):
+                target = target.setdefault(part, {})
+            else:
+                target = None
+                break
+        if isinstance(target, dict):
+            target[parts[-1]] = operation.get("value")
+
+
 class HomeWizardThmClient:
-    """Minimal cloud client for the phase-2 humidity probe."""
+    """Cloud client for the Temperature Humidity Meter."""
 
     def __init__(
         self,
@@ -141,6 +183,12 @@ class HomeWizardThmClient:
         auth_url: str = AUTH_URL,
         locations_url: str = LOCATIONS_URL,
         ws_url: str = MAIN_WS_URL,
+        reconnect_delay_min: float = RECONNECT_DELAY_MIN,
+        reconnect_delay_max: float = RECONNECT_DELAY_MAX,
+        idle_timeout: float = WS_IDLE_TIMEOUT,
+        token_renew_margin: float = TOKEN_RENEW_MARGIN,
+        heartbeat: float | None = WS_HEARTBEAT,
+        poll_interval: float = WS_POLL_INTERVAL,
     ) -> None:
         self._email = email
         self._password = password
@@ -149,8 +197,18 @@ class HomeWizardThmClient:
         self._auth_url = auth_url
         self._locations_url = locations_url
         self._ws_url = ws_url
+        self._reconnect_delay_min = reconnect_delay_min
+        self._reconnect_delay_max = reconnect_delay_max
+        self._idle_timeout = idle_timeout
+        self._token_renew_margin = token_renew_margin
+        self._heartbeat = heartbeat
+        self._poll_interval = poll_interval
+        self._subscription_established = False
         self._token: str | None = None
+        self._token_deadline = 0.0
         self._message_id = 0
+        self._messages: dict[str, dict[str, Any]] = {}
+        self.latest: MeterSnapshot | None = None
 
     async def __aenter__(self) -> HomeWizardThmClient:
         if self._session is None:
@@ -170,6 +228,11 @@ class HomeWizardThmClient:
     def _next_id(self) -> int:
         self._message_id += 1
         return self._message_id
+
+    def _token_needs_refresh(self) -> bool:
+        if not self._token:
+            return True
+        return time.monotonic() >= self._token_deadline
 
     async def authenticate(self) -> None:
         """Exchange the account email and password for an access token."""
@@ -202,37 +265,28 @@ class HomeWizardThmClient:
         token = payload.get("access_token") if isinstance(payload, dict) else None
         if not token:
             raise HomeWizardAuthError("HomeWizard login returned no access token")
+        expires_in = DEFAULT_TOKEN_LIFETIME
+        if isinstance(payload, dict) and payload.get("expires_in") is not None:
+            try:
+                expires_in = float(payload["expires_in"])
+            except (TypeError, ValueError):
+                expires_in = DEFAULT_TOKEN_LIFETIME
+        margin = min(self._token_renew_margin, max(expires_in / 2, 1.0))
         self._token = str(token)
+        self._token_deadline = time.monotonic() + max(expires_in - margin, 1.0)
         logger.info("HomeWizard cloud login succeeded")
+
+    async def ensure_token(self) -> str:
+        """Return a usable access token, refreshing it before it expires."""
+        if self._token_needs_refresh():
+            await self.authenticate()
+        if not self._token:
+            raise HomeWizardAuthError("HomeWizard login returned no access token")
+        return self._token
 
     async def list_meters(self) -> list[CloudDevice]:
         """Return Temperature Humidity Meters from every location."""
-        if not self._token:
-            await self.authenticate()
-        session = self._session_or_raise()
-        try:
-            async with session.get(
-                self._locations_url,
-                headers={"Authorization": f"Bearer {self._token}"},
-                timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
-            ) as response:
-                if response.status in (401, 403):
-                    raise HomeWizardAuthError(
-                        f"HomeWizard locations rejected (HTTP {response.status})"
-                    )
-                if response.status != 200:
-                    raise HomeWizardCloudError(
-                        f"HomeWizard locations failed (HTTP {response.status})"
-                    )
-                payload = await response.json(content_type=None)
-        except (aiohttp.ClientError, TimeoutError) as exc:
-            raise HomeWizardCloudError(
-                f"HomeWizard locations request failed: {exc}"
-            ) from exc
-
-        if not isinstance(payload, list):
-            raise HomeWizardCloudError("Unexpected HomeWizard locations response")
-
+        payload = await self._get_locations()
         meters: list[CloudDevice] = []
         for location in payload:
             if not isinstance(location, dict):
@@ -255,52 +309,83 @@ class HomeWizardThmClient:
                 )
         return meters
 
+    async def _get_locations(self) -> list[Any]:
+        session = self._session_or_raise()
+        token = await self.ensure_token()
+        status, payload = await self._locations_request(session, token)
+        if status in (401, 403):
+            self._token = None
+            token = await self.ensure_token()
+            status, payload = await self._locations_request(session, token)
+        if status in (401, 403):
+            raise HomeWizardAuthError(f"HomeWizard locations rejected (HTTP {status})")
+        if status != 200:
+            raise HomeWizardCloudError(f"HomeWizard locations failed (HTTP {status})")
+        if not isinstance(payload, list):
+            raise HomeWizardCloudError("Unexpected HomeWizard locations response")
+        return payload
+
+    async def _locations_request(
+        self, session: aiohttp.ClientSession, token: str
+    ) -> tuple[int, Any]:
+        try:
+            async with session.get(
+                self._locations_url,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+            ) as response:
+                payload: Any = None
+                if response.status == 200:
+                    payload = await response.json(content_type=None)
+                return response.status, payload
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            raise HomeWizardCloudError(
+                f"HomeWizard locations request failed: {exc}"
+            ) from exc
+
+    def handle_message(
+        self, device_id: str, payload: dict[str, Any]
+    ) -> MeterSnapshot | None:
+        """Update stored state from one cloud message and return a snapshot."""
+        if payload.get("device") != device_id:
+            return None
+        if payload.get("type") == "json_patch":
+            current = self._messages.get(device_id)
+            if current is None:
+                return None
+            apply_patch(current, payload.get("patch") or [])
+            message = current
+        elif isinstance(payload.get("state"), dict):
+            message = copy.deepcopy(payload)
+            self._messages[device_id] = message
+        else:
+            return None
+        snapshot = snapshot_from_message(device_id, message)
+        if snapshot is None:
+            return None
+        self.latest = snapshot
+        return snapshot
+
     async def read_snapshot(
         self, device_id: str, timeout: float = DEFAULT_SNAPSHOT_TIMEOUT
     ) -> MeterSnapshot:
         """Subscribe once and return the first usable meter snapshot."""
-        if not self._token:
-            await self.authenticate()
         session = self._session_or_raise()
         deadline = time.monotonic() + timeout
         try:
-            async with session.ws_connect(self._ws_url, heartbeat=30) as socket:
+            async with session.ws_connect(
+                self._ws_url, heartbeat=self._heartbeat
+            ) as socket:
                 await self._hello(socket, deadline)
-                await socket.send_json(
-                    {
-                        "type": "subscribe_device",
-                        "device": device_id,
-                        "message_id": self._next_id(),
-                    }
-                )
+                await self._subscribe(socket, device_id)
                 while time.monotonic() < deadline:
-                    remaining = max(deadline - time.monotonic(), 0.1)
-                    message = await socket.receive(timeout=remaining)
-                    if message.type != aiohttp.WSMsgType.TEXT:
-                        if message.type in (
-                            aiohttp.WSMsgType.CLOSE,
-                            aiohttp.WSMsgType.CLOSED,
-                            aiohttp.WSMsgType.ERROR,
-                        ):
-                            raise HomeWizardCloudError(
-                                "HomeWizard WebSocket closed before a reading arrived"
-                            )
-                        continue
                     try:
-                        payload = message.json()
-                    except ValueError:
+                        payload = await self._receive_before(socket, deadline)
+                    except TimeoutError:
+                        break
+                    if payload is None:
                         continue
-                    if not isinstance(payload, dict):
-                        continue
-                    if payload.get("type") == "error":
-                        raise HomeWizardCloudError(
-                            f"HomeWizard WebSocket error: {payload.get('message')}"
-                        )
-                    if payload.get("type") in ("response", "json_patch"):
-                        continue
-                    if payload.get("device") != device_id:
-                        continue
-                    snapshot = snapshot_from_message(device_id, payload)
+                    snapshot = self.handle_message(device_id, payload)
                     if snapshot is not None:
                         return snapshot
         except TimeoutError as exc:
@@ -313,30 +398,184 @@ class HomeWizardThmClient:
             f"No humidity reading arrived within {timeout:.0f} seconds"
         )
 
+    async def follow(
+        self,
+        device_id: str,
+        on_update: UpdateCallback | None = None,
+        stop_event: asyncio.Event | None = None,
+    ) -> None:
+        """Keep the meter subscription open until cancelled or stopped."""
+        delay = self._reconnect_delay_min
+        auth_refreshed = False
+        while stop_event is None or not stop_event.is_set():
+            self._subscription_established = False
+            try:
+                await self._follow_once(device_id, on_update, stop_event)
+                delay = self._reconnect_delay_min
+                auth_refreshed = False
+            except asyncio.CancelledError:
+                raise
+            except HomeWizardAuthError:
+                if self._subscription_established:
+                    auth_refreshed = False
+                if auth_refreshed:
+                    raise
+                logger.warning("HomeWizard token rejected, signing in again")
+                self._token = None
+                auth_refreshed = True
+            except (HomeWizardCloudError, aiohttp.ClientError, TimeoutError) as exc:
+                logger.warning("HomeWizard connection lost: {}", exc)
+            if self._subscription_established:
+                # A session that subscribed and later dropped starts backoff over.
+                delay = self._reconnect_delay_min
+                auth_refreshed = False
+            if stop_event is not None and stop_event.is_set():
+                return
+            logger.info("Reconnecting to HomeWizard in {:.0f} seconds", delay)
+            await self._sleep_or_stop(delay, stop_event)
+            if not self._subscription_established:
+                delay = min(delay * 2, self._reconnect_delay_max)
+
+    async def _follow_once(
+        self,
+        device_id: str,
+        on_update: UpdateCallback | None,
+        stop_event: asyncio.Event | None,
+    ) -> None:
+        session = self._session_or_raise()
+        await self.ensure_token()
+        deadline = time.monotonic() + REQUEST_TIMEOUT
+        async with session.ws_connect(
+            self._ws_url, heartbeat=self._heartbeat
+        ) as socket:
+            await self._hello(socket, deadline)
+            await self._subscribe(socket, device_id)
+            self._subscription_established = True
+            logger.info("Subscribed to humidity meter {}", device_id)
+            last_cloud_message = time.monotonic()
+            while stop_event is None or not stop_event.is_set():
+                if self._token_needs_refresh():
+                    logger.info("HomeWizard token is due for refresh, reconnecting")
+                    return
+                now = time.monotonic()
+                if now - last_cloud_message >= self._idle_timeout:
+                    logger.info("Humidity socket quiet, subscribing again")
+                    await self._subscribe(socket, device_id)
+                    last_cloud_message = time.monotonic()
+                    continue
+                wait_until = min(
+                    self._token_deadline,
+                    last_cloud_message + self._idle_timeout,
+                )
+                try:
+                    payload = await self._receive_before(socket, wait_until)
+                except TimeoutError:
+                    continue
+                if payload is None:
+                    continue
+                last_cloud_message = time.monotonic()
+                snapshot = self.handle_message(device_id, payload)
+                if snapshot is not None and on_update is not None:
+                    on_update(snapshot)
+
+    async def _subscribe(
+        self, socket: aiohttp.ClientWebSocketResponse, device_id: str
+    ) -> None:
+        await socket.send_json(
+            {
+                "type": "subscribe_device",
+                "device": device_id,
+                "message_id": self._next_id(),
+            }
+        )
+
+    async def _receive_before(
+        self, socket: aiohttp.ClientWebSocketResponse, deadline: float
+    ) -> dict[str, Any] | None:
+        """Wait for one cloud payload without trusting a single long timeout.
+
+        Heartbeat frames keep aiohttp receive timeouts from expiring, so each
+        wait is capped by the poll interval and the caller rechecks the clock.
+        """
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        timeout = min(self._poll_interval, remaining)
+        return await self._receive_payload(socket, max(timeout, 0.05))
+
+    async def _receive_payload(
+        self, socket: aiohttp.ClientWebSocketResponse, timeout: float
+    ) -> dict[str, Any] | None:
+        message = await socket.receive(timeout=timeout)
+        if message.type != aiohttp.WSMsgType.TEXT:
+            if message.type in (
+                aiohttp.WSMsgType.CLOSE,
+                aiohttp.WSMsgType.CLOSED,
+                aiohttp.WSMsgType.ERROR,
+            ):
+                raise HomeWizardCloudError("HomeWizard WebSocket closed")
+            return None
+        try:
+            payload = message.json()
+        except ValueError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        if payload.get("type") == "error":
+            detail = str(payload.get("message") or "")
+            if "uthenticat" in detail:
+                self._token = None
+                raise HomeWizardAuthError("HomeWizard WebSocket login was rejected")
+            raise HomeWizardCloudError(f"HomeWizard WebSocket error: {detail}")
+        if payload.get("type") == "response" and payload.get("status") in (401, 403):
+            self._token = None
+            raise HomeWizardAuthError("HomeWizard WebSocket subscription was rejected")
+        return payload
+
     async def _hello(
         self, socket: aiohttp.ClientWebSocketResponse, deadline: float
     ) -> None:
+        token = await self.ensure_token()
         await socket.send_json(
             {
                 "type": "hello",
                 "message_id": self._next_id(),
-                "token": self._token,
+                "token": token,
                 **HELLO_IDENTITY,
             }
         )
         while time.monotonic() < deadline:
-            remaining = max(deadline - time.monotonic(), 0.1)
-            message = await socket.receive(timeout=remaining)
+            remaining = deadline - time.monotonic()
+            timeout = min(self._poll_interval, max(remaining, 0.05))
+            try:
+                message = await socket.receive(timeout=timeout)
+            except TimeoutError:
+                continue
             if message.type != aiohttp.WSMsgType.TEXT:
                 raise HomeWizardCloudError("HomeWizard WebSocket hello failed")
-            payload = message.json()
+            try:
+                payload = message.json()
+            except ValueError:
+                continue
             if not isinstance(payload, dict):
                 continue
             if payload.get("type") == "response" and payload.get("status") == 200:
                 return
             if payload.get("type") in ("response", "error"):
+                self._token = None
                 raise HomeWizardAuthError("HomeWizard WebSocket login was rejected")
         raise HomeWizardCloudError("HomeWizard WebSocket hello timed out")
+
+    async def _sleep_or_stop(
+        self, delay: float, stop_event: asyncio.Event | None
+    ) -> None:
+        if stop_event is None:
+            await asyncio.sleep(delay)
+            return
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=delay)
+        except TimeoutError:
+            return
 
 
 async def probe_humidity(
