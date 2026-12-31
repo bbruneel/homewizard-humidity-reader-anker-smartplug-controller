@@ -46,7 +46,7 @@ uv run python scripts/test_plug.py
 
 `scripts/test_humidity.py` signs in, lists Temperature Humidity Meters, and prints temperature, humidity, battery, and the time this probe received the cloud state. The cloud does not publish a separate last-update field. The humidity probe does not switch the plug.
 
-The same cloud client can keep the subscription open. It stores the latest full meter state, applies later JSON patches, renews the access token before it expires, and reconnects if the socket drops. Silence for about an hour is normal. The control loop that switches the plug is not started yet.
+The same cloud client can keep the subscription open. It stores the latest full meter state, applies later JSON patches, renews the access token before it expires, and reconnects if the socket drops. Silence for about an hour is normal. Heartbeat traffic keeps that socket alive and is not treated as a meter update, so the client still refreshes the token and resubscribes while the meter is quiet. The control loop that switches the plug is not started yet.
 
 `scripts/test_plug.py` connects over Modbus and prints model, firmware, switch status, live power, and the register type that answered. It tries input registers first, then holding registers, because the official plug map leaves those ranges unspecified and the Anker integration parser treats unspecified ranges as input registers. A read with an empty model string is rejected, and auto mode then tries the other register type. Confirm that result on the live plug. A switch write happens only with `--write on` or `--write off`, and the probe then rereads register `30029`.
 

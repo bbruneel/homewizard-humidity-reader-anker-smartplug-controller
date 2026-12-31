@@ -47,6 +47,10 @@ RECONNECT_DELAY_MIN = 5.0
 RECONNECT_DELAY_MAX = 300.0
 # The meter uploads about once an hour. Silence shorter than this is normal.
 WS_IDLE_TIMEOUT = 2 * 60 * 60
+WS_HEARTBEAT = 30.0
+# aiohttp restarts receive timeouts when a heartbeat ping or pong arrives.
+# Poll in short slices and decide idle time, token refresh, and stop from the clock.
+WS_POLL_INTERVAL = 1.0
 
 UpdateCallback = Callable[["MeterSnapshot"], None]
 
@@ -183,6 +187,8 @@ class HomeWizardThmClient:
         reconnect_delay_max: float = RECONNECT_DELAY_MAX,
         idle_timeout: float = WS_IDLE_TIMEOUT,
         token_renew_margin: float = TOKEN_RENEW_MARGIN,
+        heartbeat: float | None = WS_HEARTBEAT,
+        poll_interval: float = WS_POLL_INTERVAL,
     ) -> None:
         self._email = email
         self._password = password
@@ -195,6 +201,9 @@ class HomeWizardThmClient:
         self._reconnect_delay_max = reconnect_delay_max
         self._idle_timeout = idle_timeout
         self._token_renew_margin = token_renew_margin
+        self._heartbeat = heartbeat
+        self._poll_interval = poll_interval
+        self._subscription_established = False
         self._token: str | None = None
         self._token_deadline = 0.0
         self._message_id = 0
@@ -364,12 +373,16 @@ class HomeWizardThmClient:
         session = self._session_or_raise()
         deadline = time.monotonic() + timeout
         try:
-            async with session.ws_connect(self._ws_url, heartbeat=30) as socket:
+            async with session.ws_connect(
+                self._ws_url, heartbeat=self._heartbeat
+            ) as socket:
                 await self._hello(socket, deadline)
                 await self._subscribe(socket, device_id)
                 while time.monotonic() < deadline:
-                    remaining = max(deadline - time.monotonic(), 0.1)
-                    payload = await self._receive_payload(socket, remaining)
+                    try:
+                        payload = await self._receive_before(socket, deadline)
+                    except TimeoutError:
+                        break
                     if payload is None:
                         continue
                     snapshot = self.handle_message(device_id, payload)
@@ -395,6 +408,7 @@ class HomeWizardThmClient:
         delay = self._reconnect_delay_min
         auth_refreshed = False
         while stop_event is None or not stop_event.is_set():
+            self._subscription_established = False
             try:
                 await self._follow_once(device_id, on_update, stop_event)
                 delay = self._reconnect_delay_min
@@ -402,6 +416,8 @@ class HomeWizardThmClient:
             except asyncio.CancelledError:
                 raise
             except HomeWizardAuthError:
+                if self._subscription_established:
+                    auth_refreshed = False
                 if auth_refreshed:
                     raise
                 logger.warning("HomeWizard token rejected, signing in again")
@@ -409,11 +425,16 @@ class HomeWizardThmClient:
                 auth_refreshed = True
             except (HomeWizardCloudError, aiohttp.ClientError, TimeoutError) as exc:
                 logger.warning("HomeWizard connection lost: {}", exc)
+            if self._subscription_established:
+                # A session that subscribed and later dropped starts backoff over.
+                delay = self._reconnect_delay_min
+                auth_refreshed = False
             if stop_event is not None and stop_event.is_set():
                 return
             logger.info("Reconnecting to HomeWizard in {:.0f} seconds", delay)
             await self._sleep_or_stop(delay, stop_event)
-            delay = min(delay * 2, self._reconnect_delay_max)
+            if not self._subscription_established:
+                delay = min(delay * 2, self._reconnect_delay_max)
 
     async def _follow_once(
         self,
@@ -424,27 +445,35 @@ class HomeWizardThmClient:
         session = self._session_or_raise()
         await self.ensure_token()
         deadline = time.monotonic() + REQUEST_TIMEOUT
-        async with session.ws_connect(self._ws_url, heartbeat=30) as socket:
+        async with session.ws_connect(
+            self._ws_url, heartbeat=self._heartbeat
+        ) as socket:
             await self._hello(socket, deadline)
             await self._subscribe(socket, device_id)
+            self._subscription_established = True
             logger.info("Subscribed to humidity meter {}", device_id)
+            last_cloud_message = time.monotonic()
             while stop_event is None or not stop_event.is_set():
                 if self._token_needs_refresh():
                     logger.info("HomeWizard token is due for refresh, reconnecting")
                     return
-                until_refresh = max(self._token_deadline - time.monotonic(), 0.1)
-                timeout = min(self._idle_timeout, until_refresh)
-                try:
-                    payload = await self._receive_payload(socket, timeout)
-                except TimeoutError:
-                    if self._token_needs_refresh():
-                        logger.info("HomeWizard token is due for refresh, reconnecting")
-                        return
+                now = time.monotonic()
+                if now - last_cloud_message >= self._idle_timeout:
                     logger.info("Humidity socket quiet, subscribing again")
                     await self._subscribe(socket, device_id)
+                    last_cloud_message = time.monotonic()
+                    continue
+                wait_until = min(
+                    self._token_deadline,
+                    last_cloud_message + self._idle_timeout,
+                )
+                try:
+                    payload = await self._receive_before(socket, wait_until)
+                except TimeoutError:
                     continue
                 if payload is None:
                     continue
+                last_cloud_message = time.monotonic()
                 snapshot = self.handle_message(device_id, payload)
                 if snapshot is not None and on_update is not None:
                     on_update(snapshot)
@@ -459,6 +488,20 @@ class HomeWizardThmClient:
                 "message_id": self._next_id(),
             }
         )
+
+    async def _receive_before(
+        self, socket: aiohttp.ClientWebSocketResponse, deadline: float
+    ) -> dict[str, Any] | None:
+        """Wait for one cloud payload without trusting a single long timeout.
+
+        Heartbeat frames keep aiohttp receive timeouts from expiring, so each
+        wait is capped by the poll interval and the caller rechecks the clock.
+        """
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        timeout = min(self._poll_interval, remaining)
+        return await self._receive_payload(socket, max(timeout, 0.05))
 
     async def _receive_payload(
         self, socket: aiohttp.ClientWebSocketResponse, timeout: float
@@ -502,8 +545,12 @@ class HomeWizardThmClient:
             }
         )
         while time.monotonic() < deadline:
-            remaining = max(deadline - time.monotonic(), 0.1)
-            message = await socket.receive(timeout=remaining)
+            remaining = deadline - time.monotonic()
+            timeout = min(self._poll_interval, max(remaining, 0.05))
+            try:
+                message = await socket.receive(timeout=timeout)
+            except TimeoutError:
+                continue
             if message.type != aiohttp.WSMsgType.TEXT:
                 raise HomeWizardCloudError("HomeWizard WebSocket hello failed")
             try:

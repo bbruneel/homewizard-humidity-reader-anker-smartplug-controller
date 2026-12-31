@@ -231,8 +231,8 @@ def _client_for(base: str, session: aiohttp.ClientSession, **kwargs: object):
         auth_url=f"{base}/auth",
         locations_url=f"{base}/locations",
         ws_url=f"{base.replace('http', 'ws')}/ws",
-        reconnect_delay_min=0.05,
-        reconnect_delay_max=0.05,
+        reconnect_delay_min=kwargs.pop("reconnect_delay_min", 0.05),
+        reconnect_delay_max=kwargs.pop("reconnect_delay_max", 0.05),
         **kwargs,  # type: ignore[arg-type]
     )
 
@@ -517,3 +517,265 @@ async def test_follow_raises_when_login_stays_rejected() -> None:
     finally:
         await session.close()
         await runner.cleanup()
+
+
+async def _quiet_meter_server(
+    *,
+    expires_in: float = 3600,
+    logins: dict[str, int] | None = None,
+    subscribes: dict[str, int] | None = None,
+    send_state_on_subscribe: int | None = 1,
+) -> tuple[web.AppRunner, str]:
+    async def auth(request: web.Request) -> web.Response:
+        if logins is not None:
+            logins["count"] += 1
+            token = f"token-{logins['count']}"
+        else:
+            token = "test-token"
+        return web.json_response({"access_token": token, "expires_in": expires_in})
+
+    async def websocket(request: web.Request) -> web.WebSocketResponse:
+        socket = web.WebSocketResponse()
+        await socket.prepare(request)
+        async for message in socket:
+            payload = message.json()
+            if payload.get("type") == "hello":
+                await socket.send_json({"type": "response", "status": 200})
+            elif payload.get("type") == "subscribe_device":
+                if subscribes is not None:
+                    subscribes["count"] += 1
+                    current = subscribes["count"]
+                else:
+                    current = 1
+                if (
+                    send_state_on_subscribe is None
+                    or current >= send_state_on_subscribe
+                ):
+                    await socket.send_json(
+                        {
+                            "type": "thermohygrometer",
+                            "device": "meter-1",
+                            "online": True,
+                            "state": {
+                                "active_temperature_ext_c": 20.0,
+                                "active_humidity_pct": 57.0,
+                                "battery": "medium",
+                            },
+                        }
+                    )
+        return socket
+
+    app = web.Application()
+    app.router.add_get("/auth", auth)
+    app.router.add_get("/ws", websocket)
+    return await _serve(app)
+
+
+async def test_follow_refreshes_token_while_heartbeats_continue() -> None:
+    logins = {"count": 0}
+    runner, base = await _quiet_meter_server(expires_in=2, logins=logins)
+    session = aiohttp.ClientSession()
+    stop = asyncio.Event()
+    updates = {"count": 0}
+
+    def on_update(snapshot) -> None:
+        updates["count"] += 1
+
+    try:
+        async with _client_for(
+            base,
+            session,
+            heartbeat=0.15,
+            poll_interval=0.05,
+            token_renew_margin=0.2,
+            idle_timeout=30,
+        ) as client:
+            task = asyncio.create_task(client.follow("meter-1", on_update, stop))
+            deadline = asyncio.get_running_loop().time() + 5
+            while logins["count"] < 2 or updates["count"] < 2:
+                if asyncio.get_running_loop().time() >= deadline:
+                    stop.set()
+                    await asyncio.wait_for(task, timeout=1)
+                    break
+                await asyncio.sleep(0.05)
+            stop.set()
+            await asyncio.wait_for(task, timeout=2)
+    finally:
+        await session.close()
+        await runner.cleanup()
+
+    assert logins["count"] >= 2
+    assert updates["count"] >= 2
+
+
+async def test_follow_resubscribes_while_heartbeats_continue() -> None:
+    subscribes = {"count": 0}
+    runner, base = await _quiet_meter_server(
+        subscribes=subscribes, send_state_on_subscribe=2
+    )
+    session = aiohttp.ClientSession()
+    stop = asyncio.Event()
+    updates: list[float | None] = []
+
+    def on_update(snapshot) -> None:
+        updates.append(snapshot.humidity_pct)
+        stop.set()
+
+    try:
+        async with _client_for(
+            base,
+            session,
+            heartbeat=0.15,
+            poll_interval=0.05,
+            idle_timeout=0.6,
+        ) as client:
+            await asyncio.wait_for(client.follow("meter-1", on_update, stop), timeout=5)
+    finally:
+        await session.close()
+        await runner.cleanup()
+
+    assert updates == [57.0]
+    assert subscribes["count"] >= 2
+
+
+async def test_follow_stops_while_heartbeats_continue() -> None:
+    runner, base = await _quiet_meter_server()
+    session = aiohttp.ClientSession()
+    stop = asyncio.Event()
+    got = asyncio.Event()
+
+    def on_update(snapshot) -> None:
+        got.set()
+
+    try:
+        async with _client_for(
+            base, session, heartbeat=0.15, poll_interval=0.05, idle_timeout=30
+        ) as client:
+            task = asyncio.create_task(client.follow("meter-1", on_update, stop))
+            await asyncio.wait_for(got.wait(), timeout=3)
+            stop.set()
+            await asyncio.wait_for(task, timeout=1)
+    finally:
+        await session.close()
+        await runner.cleanup()
+
+
+async def test_follow_resets_backoff_after_a_successful_subscription() -> None:
+    connections = {"count": 0}
+
+    async def auth(request: web.Request) -> web.Response:
+        return web.json_response({"access_token": "test-token", "expires_in": 3600})
+
+    async def websocket(request: web.Request) -> web.WebSocketResponse:
+        connections["count"] += 1
+        socket = web.WebSocketResponse()
+        await socket.prepare(request)
+        async for message in socket:
+            payload = message.json()
+            if payload.get("type") == "hello":
+                await socket.send_json({"type": "response", "status": 200})
+            elif payload.get("type") == "subscribe_device":
+                await socket.send_json(
+                    {
+                        "type": "thermohygrometer",
+                        "device": "meter-1",
+                        "online": True,
+                        "state": {
+                            "active_temperature_ext_c": 20.0,
+                            "active_humidity_pct": 50.0,
+                            "battery": "high",
+                        },
+                    }
+                )
+                await socket.close()
+        return socket
+
+    app = web.Application()
+    app.router.add_get("/auth", auth)
+    app.router.add_get("/ws", websocket)
+    runner, base = await _serve(app)
+    session = aiohttp.ClientSession()
+    stop = asyncio.Event()
+    delays: list[float] = []
+
+    try:
+        async with _client_for(
+            base,
+            session,
+            reconnect_delay_min=0.05,
+            reconnect_delay_max=1.0,
+        ) as client:
+            original_sleep = client._sleep_or_stop
+
+            async def record_sleep(delay: float, stop_event: asyncio.Event | None):
+                delays.append(delay)
+                if len(delays) >= 3:
+                    stop.set()
+                await original_sleep(0, stop_event)
+
+            client._sleep_or_stop = record_sleep  # type: ignore[method-assign]
+            await asyncio.wait_for(client.follow("meter-1", stop_event=stop), timeout=5)
+    finally:
+        await session.close()
+        await runner.cleanup()
+
+    assert delays == [0.05, 0.05, 0.05]
+    assert connections["count"] >= 3
+
+
+async def test_follow_retries_auth_after_a_later_disconnect() -> None:
+    connections = {"count": 0}
+
+    async def auth(request: web.Request) -> web.Response:
+        return web.json_response({"access_token": "test-token", "expires_in": 3600})
+
+    async def websocket(request: web.Request) -> web.WebSocketResponse:
+        connections["count"] += 1
+        current = connections["count"]
+        socket = web.WebSocketResponse()
+        await socket.prepare(request)
+        async for message in socket:
+            payload = message.json()
+            if payload.get("type") == "hello":
+                if current in (1, 3):
+                    await socket.send_json({"type": "response", "status": 401})
+                else:
+                    await socket.send_json({"type": "response", "status": 200})
+            elif payload.get("type") == "subscribe_device":
+                await socket.send_json(
+                    {
+                        "type": "thermohygrometer",
+                        "device": "meter-1",
+                        "online": True,
+                        "state": {
+                            "active_temperature_ext_c": 20.0,
+                            "active_humidity_pct": 52.0 + current,
+                            "battery": "medium",
+                        },
+                    }
+                )
+                await socket.close()
+        return socket
+
+    app = web.Application()
+    app.router.add_get("/auth", auth)
+    app.router.add_get("/ws", websocket)
+    runner, base = await _serve(app)
+    session = aiohttp.ClientSession()
+    stop = asyncio.Event()
+    updates: list[float | None] = []
+
+    def on_update(snapshot) -> None:
+        updates.append(snapshot.humidity_pct)
+        if len(updates) >= 2:
+            stop.set()
+
+    try:
+        async with _client_for(base, session) as client:
+            await asyncio.wait_for(client.follow("meter-1", on_update, stop), timeout=5)
+    finally:
+        await session.close()
+        await runner.cleanup()
+
+    assert updates == [54.0, 56.0]
+    assert connections["count"] >= 4

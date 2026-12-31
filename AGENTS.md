@@ -60,6 +60,8 @@ src/humidity_plug_controller/
 - Measures every 5 minutes; uploads about hourly, or immediately on ~1 °C or ~5 percentage-point humidity change
 - Fields: `active_temperature_ext_c`, `active_humidity_pct`, `battery` (text level)
 - `online: false` between uploads is normal; keep last values
+- The cloud socket uses a heartbeat. aiohttp restarts `receive()` timeouts when a ping or pong arrives, so a quiet meter must not be detected with one long receive timeout. Token refresh, idle resubscribe, and stop checks use elapsed time. Heartbeat frames are not meter updates
+- After a subscription succeeds, reconnect backoff starts over. A later auth rejection gets a fresh sign-in attempt
 - References: [antecransberg/homewizard-thm-cloud](https://github.com/antecransberg/homewizard-thm-cloud) for device behaviour, [MauroDruwel/homewizard-cloud](https://github.com/MauroDruwel/homewizard-cloud) for library shape. Reimplement; do not vendor either project.
 
 ## Plug facts

@@ -228,7 +228,7 @@ Status: implemented. The cloud does not publish a separate last-update field, so
 - Tests with recorded/fake messages: full state, JSON patch, auth failure, reconnect
 - No real HomeWizard account in unit tests
 
-Status: implemented. `homewizard_thm.py` keeps the WebSocket open, applies full state messages and JSON patches, refreshes the access token, and reconnects with backoff. A quiet socket resubscribes after the idle timeout. Offline tests cover full state, JSON patch, auth failure, reconnect, token refresh, and idle resubscribe. The control loop is still phase 5.
+Status: implemented. `homewizard_thm.py` keeps the WebSocket open, applies full state messages and JSON patches, refreshes the access token, and reconnects with backoff. Heartbeat frames keep the socket alive and do not count as meter updates, so a quiet socket still refreshes the token and resubscribes from elapsed time. Backoff resets after a successful subscription. Offline tests cover full state, JSON patch, auth failure, reconnect, token refresh, and idle resubscribe, including while heartbeats continue. The control loop is still phase 5.
 
 ### 4. Plug client
 
