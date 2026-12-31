@@ -60,6 +60,8 @@ Run these commands from the repository checkout. Create the `humidity-plug` user
 
 `uv` is often installed only for the login user, for example in `~/.local/bin`. Root does not search that directory, so `sudo uv` can fail with `uv: command not found`. Call the `uv` binary found in the current shell.
 
+Create the virtual environment from the system `python3`. A root `uv venv` without `--python` links `.venv/bin/python` to `/root/.local/share/uv/python/...`. The `humidity-plug` user cannot execute that interpreter, and `sudo` then reports the venv Python as command not found.
+
 ```bash
 if ! id -u humidity-plug >/dev/null 2>&1; then
   sudo useradd --system --home /var/lib/humidity-plug-controller --shell /usr/sbin/nologin humidity-plug
@@ -69,7 +71,7 @@ sudo cp -a src pyproject.toml uv.lock env.example README.md /var/lib/humidity-pl
 sudo cp scripts/test_humidity.py scripts/test_plug.py /var/lib/humidity-plug-controller/scripts/
 if command -v uv >/dev/null; then
   UV_BIN="$(command -v uv)"
-  sudo "$UV_BIN" venv /var/lib/humidity-plug-controller/.venv
+  sudo "$UV_BIN" venv --python /usr/bin/python3 /var/lib/humidity-plug-controller/.venv
   sudo "$UV_BIN" pip install --python /var/lib/humidity-plug-controller/.venv/bin/python /var/lib/humidity-plug-controller
 else
   sudo python3 -m venv /var/lib/humidity-plug-controller/.venv

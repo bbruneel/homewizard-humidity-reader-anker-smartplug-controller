@@ -103,16 +103,28 @@ else
 fi
 
 UV_BIN="$(command -v uv || true)"
-if [ ! -x "${INSTALL_DIR}/.venv/bin/python" ]; then
+SYSTEM_PYTHON="$(command -v python3)"
+VENV_PYTHON="${INSTALL_DIR}/.venv/bin/python"
+
+venv_is_usable() {
+    local target
+    target="$(${SUDO} readlink -f "${VENV_PYTHON}" 2>/dev/null || true)"
+    [ -n "${target}" ] && ${SUDO} -u "${SERVICE_USER}" test -x "${target}"
+}
+
+if ! venv_is_usable; then
+    ${SUDO} rm -rf "${INSTALL_DIR}/.venv"
     if [ -n "${UV_BIN}" ]; then
-        ${SUDO} "${UV_BIN}" venv "${INSTALL_DIR}/.venv"
+        # Pin the system interpreter. A root uv venv otherwise links to
+        # /root/.local/share/uv/python, which humidity-plug cannot execute.
+        ${SUDO} "${UV_BIN}" venv --python "${SYSTEM_PYTHON}" "${INSTALL_DIR}/.venv"
     else
-        ${SUDO} python3 -m venv "${INSTALL_DIR}/.venv"
+        ${SUDO} "${SYSTEM_PYTHON}" -m venv "${INSTALL_DIR}/.venv"
     fi
 fi
 
 if [ -n "${UV_BIN}" ]; then
-    ${SUDO} "${UV_BIN}" pip install --python "${INSTALL_DIR}/.venv/bin/python" "${INSTALL_DIR}"
+    ${SUDO} "${UV_BIN}" pip install --python "${VENV_PYTHON}" "${INSTALL_DIR}"
 else
     ${SUDO} "${INSTALL_DIR}/.venv/bin/pip" install "${INSTALL_DIR}"
 fi
