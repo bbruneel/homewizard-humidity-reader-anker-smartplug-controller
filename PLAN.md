@@ -220,6 +220,8 @@ Status: implemented. Configuration loading, secret-safe logging, and offline tes
 - `scripts/test_plug.py`: connect over Modbus, print identity and switch status
 - Confirm the chosen meter and plug on the actual LAN before writing control logic
 
+Status: probe scripts and offline tests are in the repository. The cloud does not publish a separate last-update field, so the humidity probe prints the time it received the snapshot. The plug probe reads first and writes only with `--write`. Live confirmation on the actual LAN is still required before control logic.
+
 ### 3. Humidity client
 
 - Reimplement the unofficial cloud login, device list, WebSocket subscribe, patch handling, token refresh, and reconnect

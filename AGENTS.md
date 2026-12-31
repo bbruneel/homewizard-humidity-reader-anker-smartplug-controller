@@ -71,7 +71,7 @@ From [anker-charging/ha-anker-solix-official](https://github.com/anker-charging/
 - Status read register `30029` (`1` on, `0` off)
 - Switch write register `30047` (`1` on, `0` off)
 - Confirm writes by reading `30029` afterwards
-- Verify function codes on the live plug before relying on them
+- Verify function codes on the live plug before relying on them. Unspecified official batch ranges default to input registers; the phase 2 probe tries input, then holding, and prints which one answered
 - The Solarbank sibling client is read-only; this project must add writes
 - One Modbus client at a time
 
@@ -96,9 +96,11 @@ uv run flake8 . --max-line-length=127 --exclude=.venv,venv,__pycache__,.eggs,*.e
 # Phase 1: validate configuration only
 HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller --check-config
 
-# Live probes, after .env is filled in (phase 2)
+# Live probes (phase 2)
 uv run python scripts/test_humidity.py
-uv run python scripts/test_plug.py
+uv run python scripts/test_plug.py  # plug address only; no HomeWizard login
+# Optional plug write, only after the read probe succeeds:
+uv run python scripts/test_plug.py --write off
 ```
 
 Python: **3.11+**. Package manager: **uv**.

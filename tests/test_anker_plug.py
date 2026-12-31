@@ -1,0 +1,140 @@
+"""Offline tests for the phase-2 plug probe. No live Modbus writes."""
+
+from __future__ import annotations
+
+import pytest
+
+from humidity_plug_controller.anker_plug import (
+    FIRMWARE_COUNT,
+    FIRMWARE_REGISTER,
+    MODEL_COUNT,
+    MODEL_REGISTER,
+    POWER_REGISTER,
+    SWITCH_STATUS_REGISTER,
+    SWITCH_WRITE_REGISTER,
+    PlugProbeError,
+    decode_string,
+    format_plug_report,
+    probe_plug,
+)
+
+
+def encode_string(value: str, count: int) -> list[int]:
+    raw = value.encode("utf-8").ljust(count * 2, b"\x00")
+    registers: list[int] = []
+    for index in range(0, len(raw), 2):
+        registers.append((raw[index] << 8) | raw[index + 1])
+    return registers
+
+
+class FakePlug:
+    def __init__(self, *, fail_input: bool = False, empty_input: bool = False) -> None:
+        self.fail_input = fail_input
+        self.empty_input = empty_input
+        self.switch = 0
+        self.writes: list[tuple[int, int]] = []
+        self.reads: list[tuple[int, str]] = []
+        self.closed = False
+        self.registers = {
+            MODEL_REGISTER: encode_string("QNA", MODEL_COUNT),
+            FIRMWARE_REGISTER: encode_string("0.0.8.4", FIRMWARE_COUNT),
+            SWITCH_STATUS_REGISTER: [0],
+            POWER_REGISTER: [125],
+        }
+
+    async def connect(self) -> bool:
+        return True
+
+    async def close(self) -> None:
+        self.closed = True
+
+    async def read_registers(
+        self, address: int, count: int, function_code: str
+    ) -> list[int]:
+        self.reads.append((address, function_code))
+        if self.fail_input and function_code == "input":
+            raise PlugProbeError("input registers unavailable")
+        if self.empty_input and function_code == "input":
+            return [0] * count
+        values = self.registers[address]
+        return values[:count]
+
+    async def write_register(self, address: int, value: int) -> None:
+        self.writes.append((address, value))
+        if address == SWITCH_WRITE_REGISTER:
+            self.switch = value
+            self.registers[SWITCH_STATUS_REGISTER] = [value]
+
+
+def test_decode_string_trims_padding() -> None:
+    assert decode_string(encode_string("QNA", 5)) == "QNA"
+
+
+async def test_default_probe_reads_and_does_not_write() -> None:
+    plug = FakePlug()
+    status, confirmed = await probe_plug("192.168.1.50", 502, 1, transport=plug)
+    assert confirmed is None
+    assert plug.writes == []
+    assert status.function_code == "input"
+    assert status.model == "QNA"
+    assert status.firmware == "0.0.8.4"
+    assert status.switch_on is False
+    assert status.power_w == 12.5
+    assert plug.closed is True
+    report = format_plug_report(status)
+    assert "Smart Plug Gen 2" in report
+    assert "serial" not in report.lower()
+
+
+async def test_auto_falls_back_to_holding_registers() -> None:
+    plug = FakePlug(fail_input=True)
+    status, confirmed = await probe_plug("192.168.1.50", 502, 1, transport=plug)
+    assert confirmed is None
+    assert status.function_code == "holding"
+    assert plug.writes == []
+
+
+async def test_auto_rejects_empty_model_and_tries_holding() -> None:
+    plug = FakePlug(empty_input=True)
+    status, confirmed = await probe_plug("192.168.1.50", 502, 1, transport=plug)
+    assert confirmed is None
+    assert status.function_code == "holding"
+    assert status.model == "QNA"
+    assert plug.writes == []
+
+
+async def test_forced_function_code_rejects_empty_model() -> None:
+    plug = FakePlug(empty_input=True)
+    with pytest.raises(PlugProbeError, match="empty model"):
+        await probe_plug(
+            "192.168.1.50",
+            502,
+            1,
+            function_code="input",
+            transport=plug,
+        )
+    assert plug.writes == []
+
+
+async def test_write_happens_only_when_requested() -> None:
+    plug = FakePlug()
+    status, confirmed = await probe_plug(
+        "192.168.1.50", 502, 1, write="on", transport=plug
+    )
+    assert status.switch_on is False
+    assert confirmed is True
+    assert plug.writes == [(SWITCH_WRITE_REGISTER, 1)]
+
+
+async def test_unconfirmed_write_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    plug = FakePlug()
+
+    async def write_without_confirm(address: int, value: int) -> None:
+        plug.writes.append((address, value))
+
+    plug.write_register = write_without_confirm  # type: ignore[method-assign]
+    monkeypatch.setattr("humidity_plug_controller.anker_plug.CONFIRM_TIMEOUT", 0.01)
+    monkeypatch.setattr("humidity_plug_controller.anker_plug.CONFIRM_INTERVAL", 0.01)
+    with pytest.raises(PlugProbeError, match="not confirmed"):
+        await probe_plug("192.168.1.50", 502, 1, write="on", transport=plug)
+    assert plug.writes == [(SWITCH_WRITE_REGISTER, 1)]

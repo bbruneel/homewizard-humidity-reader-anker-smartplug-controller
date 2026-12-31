@@ -1,4 +1,4 @@
-"""Offline tests for the phase-1 CLI skeleton."""
+"""Offline tests for the controller CLI skeleton."""
 
 from __future__ import annotations
 
