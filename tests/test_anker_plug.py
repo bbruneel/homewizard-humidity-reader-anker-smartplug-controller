@@ -159,6 +159,14 @@ def test_temperature_hidden_when_firmware_is_below_gate() -> None:
     assert decoded["real_time_power"] == 12.5
 
 
+def test_decode_rejects_blank_status_block() -> None:
+    image = fixture_image()
+    for address in range(30000, 30038):
+        image[address] = 0
+    with pytest.raises(PlugProbeError, match="empty firmware|no line voltage"):
+        decode_register_image(image)
+
+
 def test_version_gate_accepts_leading_v() -> None:
     assert version_at_least("v0.0.1.0", "0.0.0.1")
     assert not version_at_least("0.0.6.9", "0.0.7.0")
@@ -184,6 +192,90 @@ async def test_default_probe_reads_and_does_not_write() -> None:
     assert "serial" not in report.lower()
     assert FIXTURE_SERIAL not in report
     assert plug.reads[0][0] == 30000
+
+
+class EmptyBatchIndividualOk(FakePlug):
+    """Batch ranges return zeros, but individual quantity reads are valid."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        # Model batch and the later individual model read use the same
+        # address and count, so only the first batch pass returns zeros.
+        self._blank_batches = {(30000, 38), (32768, 5)}
+
+    async def read_registers(
+        self, address: int, count: int, function_code: str
+    ) -> list[int]:
+        self.reads.append((address, count, function_code))
+        batch_key = (address, count)
+        if function_code == "input" and batch_key in self._blank_batches:
+            self._blank_batches.remove(batch_key)
+            return [0] * count
+        if function_code == "holding":
+            raise PlugProbeError("holding unavailable")
+        return [self.image.get(address + offset, 0) for offset in range(count)]
+
+
+class BlankStatusBatchIndividualOk(FakePlug):
+    """Status batch is blank while the model batch and individual reads work."""
+
+    async def read_registers(
+        self, address: int, count: int, function_code: str
+    ) -> list[int]:
+        self.reads.append((address, count, function_code))
+        if function_code == "input" and (address, count) == (30000, 38):
+            return [0] * count
+        if function_code == "holding":
+            raise PlugProbeError("holding unavailable")
+        return [self.image.get(address + offset, 0) for offset in range(count)]
+
+
+class BlankStatusEverywhere(FakePlug):
+    """Status registers stay blank even when read individually."""
+
+    async def read_registers(
+        self, address: int, count: int, function_code: str
+    ) -> list[int]:
+        self.reads.append((address, count, function_code))
+        if address == MODEL_REGISTER:
+            return [
+                self.image.get(MODEL_REGISTER + offset, 0) for offset in range(count)
+            ]
+        return [0] * count
+
+
+async def test_unusable_batch_falls_back_to_individual_reads() -> None:
+    plug = EmptyBatchIndividualOk()
+    status, confirmed = await probe_plug("192.168.1.50", 502, 1, transport=plug)
+    assert confirmed is None
+    assert status.function_code == "input"
+    assert status.model == "QNA"
+    assert status.firmware == "0.0.8.4"
+    assert status.voltage_v == 230.1
+    assert plug.writes == []
+    assert (FIRMWARE_REGISTER, FIRMWARE_COUNT, "input") in plug.reads
+    assert all(code != "holding" for _addr, _count, code in plug.reads)
+
+
+async def test_blank_status_batch_falls_back_to_individual_reads() -> None:
+    plug = BlankStatusBatchIndividualOk()
+    status, confirmed = await probe_plug("192.168.1.50", 502, 1, transport=plug)
+    assert confirmed is None
+    assert status.function_code == "input"
+    assert status.model == "QNA"
+    assert status.power_w == 12.5
+    assert status.voltage_v == 230.1
+    assert plug.writes == []
+    assert (POWER_REGISTER, 1, "input") in plug.reads
+
+
+async def test_blank_status_is_rejected_after_individual_reads() -> None:
+    plug = BlankStatusEverywhere()
+    with pytest.raises(
+        PlugProbeError, match="blank status|empty firmware|no line voltage"
+    ):
+        await probe_plug("192.168.1.50", 502, 1, transport=plug)
+    assert plug.writes == []
 
 
 async def test_batch_failure_falls_back_to_individual_reads() -> None:

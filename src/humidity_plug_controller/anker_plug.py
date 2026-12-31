@@ -354,6 +354,14 @@ def decode_register_image(
     switch_raw = decoded.get("switch_status")
     if switch_raw not in (0, 1):
         raise PlugProbeError(f"Unexpected switch status {switch_raw}")
+    # A reachable plug is mains powered, so firmware and line voltage must be
+    # present. A zero-filled status block otherwise looks like switch off.
+    firmware = decoded.get("firmware_version")
+    if not isinstance(firmware, str) or not firmware.strip():
+        raise PlugProbeError("Register image returned an empty firmware string")
+    voltage = decoded.get("voltage")
+    if not isinstance(voltage, (int, float)) or float(voltage) <= 0:
+        raise PlugProbeError("Register image returned no line voltage")
     return decoded
 
 
@@ -514,25 +522,38 @@ class SmartPlugClient:
                 image[quantity.address + offset] = value
         return image
 
-    async def _read_image(self, function_code: str) -> dict[int, int]:
+    async def _read_decoded(self, function_code: str) -> dict[str, Any]:
+        """Read one function code, falling back when a batch response is unusable."""
         try:
-            return await self._read_batch(function_code)
-        except PlugProbeError as exc:
-            logger.info(
-                "Plug batch read with {} registers failed, trying individual reads: {}",
-                function_code,
-                exc,
+            return decode_register_image(
+                await self._read_batch(function_code), self.plug_map
             )
-            return await self._read_quantities(function_code)
+        except PlugProbeError as batch_exc:
+            # A successful Modbus response can still be unusable: empty model,
+            # empty firmware, or no line voltage. Retry the mapped quantities
+            # individually before trying the other register type. The phase 2
+            # live probe already confirmed those individual reads.
+            logger.info(
+                "Plug batch read with {} registers was unusable, "
+                "trying individual reads: {}",
+                function_code,
+                batch_exc,
+            )
+            try:
+                return decode_register_image(
+                    await self._read_quantities(function_code), self.plug_map
+                )
+            except PlugProbeError as individual_exc:
+                raise PlugProbeError(
+                    f"{batch_exc}; {individual_exc}"
+                ) from individual_exc
 
     async def read_status(self) -> PlugStatus:
         """Read and decode the current plug status."""
         errors: list[str] = []
         for candidate in _candidates(self.function_code):
             try:
-                decoded = decode_register_image(
-                    await self._read_image(candidate), self.plug_map
-                )
+                decoded = await self._read_decoded(candidate)
             except PlugProbeError as exc:
                 errors.append(str(exc))
                 continue

@@ -74,6 +74,8 @@ From [anker-charging/ha-anker-solix-official](https://github.com/anker-charging/
 - Switch write register `30047` (`1` on, `0` off)
 - Confirm writes by reading `30029` afterwards
 - Verify function codes on the live plug before relying on them. Unspecified official batch ranges default to input registers; the plug client tries input, then holding, and the probe prints which one answered
+- A batch read that fails or returns an unusable block falls back to individual quantity reads on the same register type before the other register type is tried
+- A usable plug reading needs a model, firmware, and line voltage. A zero-filled status block is not a real switch-off reading
 - The register map includes `device_sn`. Do not print, log, or commit a serial number
 - Temperature register `30037` is used only when hardware is at least `0.0.0.1` and firmware is at least `0.0.7.0`
 - UINT32 energy uses the first register as the high word

@@ -237,7 +237,7 @@ Status: implemented. `homewizard_thm.py` keeps the WebSocket open, applies full 
 - Decode tests with fixture registers
 - Live write test only through the probe script
 
-Status: implemented. The map lives at `src/humidity_plug_controller/devices/smart_plug_gen2.yaml` and is a static translation table, not a store of live plug state. The client reads the official batch ranges as input registers first, falls back to holding registers, and writes the switch only through the probe `--write` path until the controller exists. Decode tests use fixture registers. The serial-number field is in the map and is not printed or kept. The control loop is still phase 5.
+Status: implemented. The map lives at `src/humidity_plug_controller/devices/smart_plug_gen2.yaml` and is a static translation table, not a store of live plug state. The client reads the official batch ranges as input registers first. If a batch read fails or returns an unusable block, it retries the mapped quantities individually, then tries holding registers. A usable reading needs a model, firmware, and line voltage, so a blank status block is not accepted as switch off. Writes stay on the probe `--write` path until the controller exists. Decode tests use fixture registers. The serial-number field is in the map and is not printed or kept. The control loop is still phase 5.
 
 ### 5. Controller and daemon
 
