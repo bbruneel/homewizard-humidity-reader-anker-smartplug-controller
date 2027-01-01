@@ -10,6 +10,7 @@ import pytest
 from humidity_plug_controller.anker_plug import PlugProbeError, PlugStatus
 from humidity_plug_controller.config import Settings, load_settings
 from humidity_plug_controller.controller import (
+    DryRunPlug,
     HumidityController,
     decide_switch,
     desired_switch,
@@ -17,6 +18,7 @@ from humidity_plug_controller.controller import (
 )
 from humidity_plug_controller.homewizard_thm import (
     CloudDevice,
+    HomeWizardAuthError,
     HomeWizardCloudError,
     MeterSnapshot,
 )
@@ -26,7 +28,7 @@ def _settings(**overrides: str) -> Settings:
     values = {
         "HOMEWIZARD_EMAIL": "user@example.com",
         "HOMEWIZARD_PASSWORD": "super-secret-password",
-        "ANKER_PLUG_HOST": "192.168.1.50",
+        "ANKER_PLUG_HOST": "192.0.2.50",
         "MIN_ON_SECONDS": "900",
         "MIN_OFF_SECONDS": "900",
     }
@@ -403,4 +405,56 @@ async def test_stale_action_runs_while_cloud_discovery_fails() -> None:
     await asyncio.wait_for(task, timeout=2)
 
     assert plug.writes == [False]
+    assert plug.switch_on is False
+
+
+@pytest.mark.asyncio
+async def test_auth_rejection_uses_the_long_retry() -> None:
+    plug = FakePlug(switch_on=True)
+    stop = asyncio.Event()
+    attempts = {"count": 0}
+
+    class RejectedLogin:
+        async def list_meters(self) -> list[CloudDevice]:
+            attempts["count"] += 1
+            raise HomeWizardAuthError("login rejected")
+
+        async def follow(self, device_id, on_update=None, stop_event=None) -> None:
+            raise AssertionError("auth failure should not reach follow")
+
+    task = asyncio.create_task(
+        run_controller(
+            _settings(),
+            humidity_client=RejectedLogin(),
+            plug=plug,
+            stop_event=stop,
+            stale_check_seconds=60,
+            retry_delay_seconds=0.01,
+            auth_retry_delay_seconds=0.25,
+        )
+    )
+    deadline = asyncio.get_running_loop().time() + 1
+    while attempts["count"] < 1 and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.01)
+    assert attempts["count"] == 1
+    await asyncio.sleep(0.08)
+    assert attempts["count"] == 1
+    stop.set()
+    await asyncio.wait_for(task, timeout=2)
+    assert attempts["count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_dry_run_logs_and_does_not_write() -> None:
+    plug = FakePlug(switch_on=False)
+    clock = Clock()
+    controller = HumidityController(
+        _settings(),
+        DryRunPlug(plug),
+        monotonic=lambda: clock.mono,
+        wall_clock=lambda: clock.wall,
+    )
+    await controller.start()
+    await controller.handle_snapshot(_snapshot(clock, 70.0))
+    assert plug.writes == []
     assert plug.switch_on is False
