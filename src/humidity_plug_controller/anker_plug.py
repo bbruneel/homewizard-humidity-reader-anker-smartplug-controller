@@ -147,32 +147,17 @@ def _quantity_from_config(key: str, config: object) -> Quantity:
     )
 
 
-def load_plug_map(path: Path | None = None) -> PlugMap:
-    """Load the static Smart Plug Gen 2 register map."""
-    map_path = path or DEVICE_MAP_PATH
+def _load_map_document(path: Path) -> dict[str, Any]:
     try:
-        raw = yaml.safe_load(map_path.read_text(encoding="utf-8"))
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        raise PlugProbeError(f"Unable to load plug map {map_path}: {exc}") from exc
+        raise PlugProbeError(f"Unable to load plug map {path}: {exc}") from exc
     if not isinstance(raw, dict):
         raise PlugProbeError("Plug map must be a YAML mapping")
+    return raw
 
-    ranges_raw = raw.get("batch_read_ranges")
-    if not isinstance(ranges_raw, list) or not ranges_raw:
-        raise PlugProbeError("Plug map is missing batch_read_ranges")
-    read_raw = raw.get("read_quantities")
-    if not isinstance(read_raw, dict):
-        raise PlugProbeError("Plug map is missing read_quantities")
-    write_raw = raw.get("write_quantities")
-    if not isinstance(write_raw, dict):
-        raise PlugProbeError("Plug map is missing write_quantities")
-    switches = write_raw.get("enumeration_selection")
-    if not isinstance(switches, dict) or "power_switch" not in switches:
-        raise PlugProbeError("Plug map is missing power_switch")
-    switch_config = switches["power_switch"]
-    if not isinstance(switch_config, dict):
-        raise PlugProbeError("Plug map power_switch is invalid")
 
+def _product_info(raw: dict[str, Any]) -> tuple[dict[str, str], str]:
     product_info = raw.get("product_info")
     product_names: dict[str, str] = {}
     serial_key = SERIAL_KEY
@@ -183,7 +168,19 @@ def load_plug_map(path: Path | None = None) -> PlugMap:
         configured_serial = product_info.get("sn_register_key")
         if isinstance(configured_serial, str) and configured_serial:
             serial_key = configured_serial
+    return product_names, serial_key
 
+
+def _switch_config(raw: dict[str, Any]) -> tuple[int, int, int]:
+    write_raw = raw.get("write_quantities")
+    if not isinstance(write_raw, dict):
+        raise PlugProbeError("Plug map is missing write_quantities")
+    switches = write_raw.get("enumeration_selection")
+    if not isinstance(switches, dict) or "power_switch" not in switches:
+        raise PlugProbeError("Plug map is missing power_switch")
+    switch_config = switches["power_switch"]
+    if not isinstance(switch_config, dict):
+        raise PlugProbeError("Plug map power_switch is invalid")
     options = switch_config.get("options")
     if not isinstance(options, dict):
         raise PlugProbeError("Plug map power_switch is missing options")
@@ -197,7 +194,34 @@ def load_plug_map(path: Path | None = None) -> PlugMap:
         )
     except (KeyError, StopIteration, TypeError, ValueError) as exc:
         raise PlugProbeError("Plug map power_switch options are invalid") from exc
+    return switch_write_address, on_value, off_value
 
+
+REQUIRED_QUANTITIES = (
+    "device_model",
+    "firmware_version",
+    "hardware_version",
+    "real_time_power",
+    "voltage",
+    "current",
+    "cumulative_energy",
+    "temperature",
+    "switch_status",
+)
+
+
+def load_plug_map(path: Path | None = None) -> PlugMap:
+    """Load the static Smart Plug Gen 2 register map."""
+    raw = _load_map_document(path or DEVICE_MAP_PATH)
+    ranges_raw = raw.get("batch_read_ranges")
+    if not isinstance(ranges_raw, list) or not ranges_raw:
+        raise PlugProbeError("Plug map is missing batch_read_ranges")
+    read_raw = raw.get("read_quantities")
+    if not isinstance(read_raw, dict):
+        raise PlugProbeError("Plug map is missing read_quantities")
+
+    product_names, serial_key = _product_info(raw)
+    switch_write_address, on_value, off_value = _switch_config(raw)
     quantities = {
         str(key): _quantity_from_config(str(key), config)
         for key, config in read_raw.items()
@@ -211,17 +235,7 @@ def load_plug_map(path: Path | None = None) -> PlugMap:
         serial_key=serial_key,
         product_names=product_names,
     )
-    for required in (
-        "device_model",
-        "firmware_version",
-        "hardware_version",
-        "real_time_power",
-        "voltage",
-        "current",
-        "cumulative_energy",
-        "temperature",
-        "switch_status",
-    ):
+    for required in REQUIRED_QUANTITIES:
         plug_map.quantity(required)
     return plug_map
 
@@ -501,9 +515,27 @@ class SmartPlugClient:
     async def close(self) -> None:
         await self.transport.close()
 
+    def _status_batch_ranges(self) -> tuple[tuple[int, int], ...]:
+        """Return batch ranges with the serial-number slice removed."""
+        serial = self.plug_map.read.get(self.plug_map.serial_key)
+        if serial is None:
+            return self.plug_map.batch_ranges
+        serial_start = serial.address
+        serial_end = serial.address + serial.count - 1
+        ranges: list[tuple[int, int]] = []
+        for start, end in self.plug_map.batch_ranges:
+            if serial_end < start or serial_start > end:
+                ranges.append((start, end))
+                continue
+            if start < serial_start:
+                ranges.append((start, serial_start - 1))
+            if serial_end < end:
+                ranges.append((serial_end + 1, end))
+        return tuple(ranges)
+
     async def _read_batch(self, function_code: str) -> dict[int, int]:
         image: dict[int, int] = {}
-        for start, end in self.plug_map.batch_ranges:
+        for start, end in self._status_batch_ranges():
             count = end - start + 1
             values = await self.transport.read_registers(start, count, function_code)
             for offset, value in enumerate(values):
@@ -558,7 +590,7 @@ class SmartPlugClient:
                 errors.append(str(exc))
                 continue
             self.active_function_code = candidate
-            logger.info("Plug read succeeded with {} registers", candidate)
+            logger.debug("Plug read succeeded with {} registers", candidate)
             return _status_from_decoded(
                 decoded,
                 host=self.host,

@@ -69,6 +69,52 @@ def test_snapshot_ignores_messages_without_readings() -> None:
     assert snapshot_from_message("meter-1", {"device": "meter-1", "state": {}}) is None
 
 
+def test_snapshot_drops_humidity_outside_range() -> None:
+    snapshot = snapshot_from_message(
+        "meter-1",
+        {
+            "state": {
+                "active_temperature_ext_c": 20.0,
+                "active_humidity_pct": 150,
+            }
+        },
+    )
+    assert snapshot is not None
+    assert snapshot.temperature_c == 20.0
+    assert snapshot.humidity_pct is None
+
+
+def test_move_patch_requires_a_full_state() -> None:
+    client = HomeWizardThmClient("user@example.com", "secret")
+    client.handle_message(
+        "meter-1",
+        {
+            "device": "meter-1",
+            "online": True,
+            "state": {
+                "active_temperature_ext_c": 21.2,
+                "active_humidity_pct": 58.0,
+                "battery": "medium",
+            },
+        },
+    )
+    with pytest.raises(HomeWizardCloudError, match="resubscribing"):
+        client.handle_message(
+            "meter-1",
+            {
+                "type": "json_patch",
+                "device": "meter-1",
+                "patch": [
+                    {
+                        "op": "move",
+                        "from": "/state/active_humidity_pct",
+                        "path": "/state/other",
+                    }
+                ],
+            },
+        )
+
+
 def test_online_only_patch_is_not_a_measurement_update() -> None:
     client = HomeWizardThmClient("user@example.com", "secret")
     first = client.handle_message(
@@ -124,7 +170,7 @@ def test_apply_patch_updates_humidity_and_online() -> None:
     )
     assert message["state"]["active_humidity_pct"] == 66.0
     assert message["online"] is False
-    assert message["state"]["active_temperature_ext_c"] == 21.2
+    assert "active_temperature_ext_c" not in message["state"]
 
 
 def test_format_humidity_report_omits_credentials() -> None:

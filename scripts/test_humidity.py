@@ -16,7 +16,11 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from humidity_plug_controller.config import ConfigError, load_settings  # noqa: E402
+from humidity_plug_controller.config import (  # noqa: E402
+    ConfigError,
+    load_project_env,
+    load_settings,
+)
 from humidity_plug_controller.homewizard_thm import (  # noqa: E402
     DEFAULT_SNAPSHOT_TIMEOUT,
     main_probe,
@@ -39,6 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    load_project_env(str(ROOT / ".env"))
     setup_logging()
     try:
         settings = load_settings()
