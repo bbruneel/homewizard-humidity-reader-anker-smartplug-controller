@@ -6,6 +6,15 @@ This repository is only for that humidity-to-plug loop. The HomeWizard P1 meter 
 
 The implementation plan is in [PLAN.md](PLAN.md). Pi install steps are in [DEPLOYMENT.md](DEPLOYMENT.md). Agent notes are in [AGENTS.md](AGENTS.md).
 
+## First run
+
+1. Pair the meter in the HomeWizard app.
+2. Enable Modbus TCP on the plug and note its LAN address.
+3. Copy `env.example` to `.env` and replace the placeholder email, password, and plug host.
+4. Run the humidity and plug probes.
+5. Confirm the load attached to the plug.
+6. Rehearse with `--dry-run`, then start the controller.
+
 ## What this does
 
 - Sign in to the unofficial HomeWizard cloud, because this humidity meter has no official local API.
@@ -31,6 +40,8 @@ Use the same HomeWizard email and password in `.env`. If the account has more th
 
 The plug accepts one Modbus client at a time. Stop this service before running the plug probe.
 
+Modbus TCP on this plug has no password. Any host that can reach the plug on the LAN can read and switch it. Keep port `502` on the home network only.
+
 ## Current status
 
 Phases 1 through 6 are in place. The humidity client can log in, stay subscribed, apply cloud updates, refresh its token, and reconnect. The plug client loads the Smart Plug Gen 2 register map, reads status, and can write on or off. `python -m humidity_plug_controller` keeps the control loop running. Install paths and the systemd unit are described in [DEPLOYMENT.md](DEPLOYMENT.md).
@@ -39,7 +50,7 @@ Starting the controller enables automatic plug writes, so confirm the attached l
 
 ## Setup
 
-Python **3.11+**. Package manager: **uv**.
+Python **3.11+**. Package manager: **uv**. Install uv with `curl -LsSf https://astral.sh/uv/install.sh | sh` if it is not already on the machine.
 
 ```bash
 cp env.example .env
@@ -48,11 +59,15 @@ uv sync --extra dev
 uv run pytest
 ```
 
-Check that configuration loads without starting the control loop:
+`--check-config` and the probes reject the `env.example` placeholders. `ANKER_PLUG_HOST` is required. If a password contains spaces, `#`, or quotes, wrap it in double quotes so both python-dotenv and systemd read the same value.
+
+On a laptop, turn console logging on. The default `false` writes to a log file and prints almost nothing:
 
 ```bash
 HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller --check-config
 ```
+
+That check loads `.env` and exits. It does not contact the meter or the plug.
 
 ## Environment variables
 
@@ -63,7 +78,7 @@ Copy values from `env.example`. Never commit `.env`, passwords, tokens, live hom
 | `HOMEWIZARD_EMAIL` | HomeWizard app email |
 | `HOMEWIZARD_PASSWORD` | HomeWizard app password |
 | `HOMEWIZARD_DEVICE_ID` | Required only when the account has more than one meter |
-| `ANKER_PLUG_HOST` | Plug LAN address |
+| `ANKER_PLUG_HOST` | Required plug LAN address |
 | `ANKER_PLUG_PORT` | Modbus TCP port, default `502` |
 | `ANKER_PLUG_DEVICE_ID` | Modbus device id, default `1` |
 | `CONTROL_MODE` | `high_humidity` or `low_humidity` |
@@ -98,8 +113,11 @@ The same cloud client can keep the subscription open. It stores the latest full 
 The controller turns the plug on at or above `HUMIDITY_ON_PCT` and off at or below `HUMIDITY_OFF_PCT`. Between those values it keeps the current state. `CONTROL_MODE=low_humidity` inverts that comparison. It acts when a new humidity reading arrives, and it checks for stale readings on a timer even while the cloud login or meter discovery is failing. A cloud patch that only changes `online`, or a repeated state with the same humidity, temperature, and battery, is not treated as a new reading. A stale or missing humidity reading uses `STALE_ACTION`, default `off`. If the plug cannot be read or a write is not confirmed, the controller retries that decision on the stale-check timer. Minimum on and off times default to 15 minutes. If the plug changes outside this service, the controller logs that and waits for the next humidity update before forcing a command, unless `FORCE_CONTROL=true`. Temperature is logged and is not part of the first control loop.
 
 ```bash
+HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller --dry-run
 HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller
 ```
+
+`--dry-run` follows humidity and logs the intended on or off action. It does not write the plug. A rejected HomeWizard login is retried after one hour, not every few seconds.
 
 ## systemd
 
@@ -112,3 +130,15 @@ The deploy script installs the unit and does not start it. Start it only after t
 ```bash
 sudo systemctl enable --now humidity-plug-controller.service
 ```
+
+## Troubleshooting
+
+| Symptom | What to do |
+| --- | --- |
+| `--check-config` says a value is still the placeholder | Replace the email, password, and plug host in `.env`. |
+| Laptop run prints almost nothing | Set `HUMIDITY_PLUG_CONSOLE_LOGGING=true`, or read the log file. |
+| Humidity probe fails login | Check `HOMEWIZARD_EMAIL` and `HOMEWIZARD_PASSWORD`. The service retries a rejected login after one hour. |
+| Meter silent after charge or firmware update | Wait up to half an hour, then run the humidity probe again. |
+| Plug probe cannot connect | Confirm Modbus TCP is enabled, the IP is correct, and no other client is using the plug. |
+| systemd is active but the journal has no humidity lines | Read `/var/log/humidity-plug-controller/humidity-plug-controller.log`. |
+| Password with `#` or spaces fails only under systemd | Quote the value in `.env`. |

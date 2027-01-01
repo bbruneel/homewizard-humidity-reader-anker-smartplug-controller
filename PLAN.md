@@ -7,6 +7,8 @@ A long-running Python service on a Raspberry Pi that:
 
 This repository is only for that humidity-to-plug loop. The HomeWizard P1 meter reader and the EnergyID uploader belong in a separate project.
 
+Operators should follow [README.md](README.md) for first run and [DEPLOYMENT.md](DEPLOYMENT.md) for the Pi install. This file is the design history.
+
 ## Goal
 
 Keep a dehumidifier, fan, heater, or other plug load under local control from indoor temperature and humidity, without Home Assistant.
@@ -198,7 +200,7 @@ STALE_AFTER_SECONDS=10800
 STALE_ACTION=off
 FORCE_CONTROL=false
 
-HUMIDITY_PLUG_CONSOLE_LOGGING=true
+HUMIDITY_PLUG_CONSOLE_LOGGING=false
 ```
 
 Never commit `.env`, passwords, tokens, live IPs from a real home, or serial numbers.

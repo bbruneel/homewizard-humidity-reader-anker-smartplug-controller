@@ -25,10 +25,15 @@ jobs:
       run: |
         uv sync --extra dev
 
+    - name: Check formatting
+      run: |
+        uv run black --check .
+        uv run isort --check-only .
+
     - name: Lint with flake8
       run: |
         uv run flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics --exclude=.venv,venv,__pycache__,.eggs,*.egg,dist,build
-        uv run flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics --exclude=.venv,venv,__pycache__,.eggs,*.egg,dist,build
+        uv run flake8 . --count --max-complexity=10 --max-line-length=127 --statistics --exclude=.venv,venv,__pycache__,.eggs,*.egg,dist,build
 
     - name: Test with pytest
       run: |
