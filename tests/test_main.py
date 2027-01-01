@@ -71,7 +71,7 @@ def test_check_config_rejects_example_placeholders(
 ) -> None:
     monkeypatch.setenv("HOMEWIZARD_EMAIL", "your_homewizard_email_here")
     monkeypatch.setenv("HOMEWIZARD_PASSWORD", "your_homewizard_password_here")
-    monkeypatch.setenv("ANKER_PLUG_HOST", "192.168.1.50")
+    monkeypatch.setenv("ANKER_PLUG_HOST", "your_plug_host_here")
     monkeypatch.setenv("HUMIDITY_PLUG_CONSOLE_LOGGING", "false")
     monkeypatch.setenv(
         "HUMIDITY_PLUG_LOG_FILE", str(tmp_path / "humidity-plug-controller.log")

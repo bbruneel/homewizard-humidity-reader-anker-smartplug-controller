@@ -82,6 +82,7 @@ def test_snapshot_drops_humidity_outside_range() -> None:
     assert snapshot is not None
     assert snapshot.temperature_c == 20.0
     assert snapshot.humidity_pct is None
+    assert snapshot.humidity_invalid is True
 
 
 def test_move_patch_requires_a_full_state() -> None:
@@ -152,6 +153,34 @@ def test_online_only_patch_is_not_a_measurement_update() -> None:
     assert repeated is not None and repeated.measurement_update is False
     assert repeated.online is False
     assert changed is not None and changed.measurement_update is True
+
+
+def test_remove_patch_clears_humidity_without_marking_it_invalid() -> None:
+    client = HomeWizardThmClient("user@example.com", "secret")
+    client.handle_message(
+        "meter-1",
+        {
+            "device": "meter-1",
+            "online": True,
+            "state": {
+                "active_temperature_ext_c": 21.2,
+                "active_humidity_pct": 58.0,
+                "battery": "medium",
+            },
+        },
+    )
+    removed = client.handle_message(
+        "meter-1",
+        {
+            "type": "json_patch",
+            "device": "meter-1",
+            "patch": [{"op": "remove", "path": "/state/active_humidity_pct"}],
+        },
+    )
+    assert removed is not None
+    assert removed.humidity_pct is None
+    assert removed.humidity_invalid is False
+    assert removed.temperature_c == 21.2
 
 
 def test_apply_patch_updates_humidity_and_online() -> None:
@@ -585,6 +614,55 @@ async def test_follow_resubscribes_after_a_quiet_socket() -> None:
 
     assert updates == [61.0]
     assert subscribes["count"] >= 2
+
+
+async def test_follow_raises_when_subscribe_auth_stays_rejected() -> None:
+    state = {"subs": 0, "logins": 0}
+
+    async def auth(request: web.Request) -> web.Response:
+        state["logins"] += 1
+        return web.json_response({"access_token": "test-token", "expires_in": 3600})
+
+    async def websocket(request: web.Request) -> web.WebSocketResponse:
+        socket = web.WebSocketResponse()
+        await socket.prepare(request)
+        async for message in socket:
+            payload = message.json()
+            if payload.get("type") == "hello":
+                await socket.send_json({"type": "response", "status": 200})
+            elif payload.get("type") == "subscribe_device":
+                state["subs"] += 1
+                if state["subs"] == 1:
+                    await socket.send_json(
+                        {
+                            "type": "thermohygrometer",
+                            "device": "meter-1",
+                            "online": True,
+                            "state": {
+                                "active_temperature_ext_c": 20.0,
+                                "active_humidity_pct": 60.0,
+                                "battery": "high",
+                            },
+                        }
+                    )
+                await socket.send_json({"type": "response", "status": 401})
+        return socket
+
+    app = web.Application()
+    app.router.add_get("/auth", auth)
+    app.router.add_get("/ws", websocket)
+    runner, base = await _serve(app)
+    session = aiohttp.ClientSession()
+    try:
+        async with _client_for(base, session) as client:
+            with pytest.raises(HomeWizardAuthError, match="rejected"):
+                await asyncio.wait_for(client.follow("meter-1"), timeout=5)
+    finally:
+        await session.close()
+        await runner.cleanup()
+
+    assert state["subs"] == 2
+    assert state["logins"] == 2
 
 
 async def test_follow_raises_when_login_stays_rejected() -> None:

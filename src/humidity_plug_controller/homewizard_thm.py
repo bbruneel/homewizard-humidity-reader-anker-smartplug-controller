@@ -84,6 +84,7 @@ class MeterSnapshot:
     online: bool | None
     received_at: datetime
     measurement_update: bool = True
+    humidity_invalid: bool = False
 
 
 def select_meter(devices: list[CloudDevice], device_id: str | None) -> CloudDevice:
@@ -170,7 +171,8 @@ def snapshot_from_message(
     temperature = _as_float(state.get(KEY_TEMPERATURE))
     humidity = _as_humidity(state.get(KEY_HUMIDITY))
     raw_humidity = state.get(KEY_HUMIDITY)
-    if raw_humidity is not None and humidity is None:
+    humidity_invalid = raw_humidity is not None and humidity is None
+    if humidity_invalid:
         logger.warning("Ignoring humidity reading outside 0-100 or not a finite number")
     if temperature is None and humidity is None and raw_humidity is None:
         return None
@@ -186,6 +188,7 @@ def snapshot_from_message(
         online=online if isinstance(online, bool) else None,
         received_at=received_at or datetime.now(timezone.utc),
         measurement_update=measurement_update,
+        humidity_invalid=humidity_invalid,
     )
 
 
@@ -271,6 +274,7 @@ class HomeWizardThmClient:
         self._heartbeat = heartbeat
         self._poll_interval = poll_interval
         self._subscription_established = False
+        self._subscription_healthy = False
         self._token: str | None = None
         self._token_deadline = 0.0
         self._message_id = 0
@@ -489,6 +493,7 @@ class HomeWizardThmClient:
         auth_refreshed = False
         while stop_event is None or not stop_event.is_set():
             self._subscription_established = False
+            self._subscription_healthy = False
             try:
                 await self._follow_once(device_id, on_update, stop_event)
                 delay = self._reconnect_delay_min
@@ -496,7 +501,8 @@ class HomeWizardThmClient:
             except asyncio.CancelledError:
                 raise
             except HomeWizardAuthError:
-                if self._subscription_established:
+                if self._subscription_healthy:
+                    # A session that delivered data gets one fresh sign-in.
                     auth_refreshed = False
                 if auth_refreshed:
                     raise
@@ -504,6 +510,8 @@ class HomeWizardThmClient:
                 self._token = None
                 auth_refreshed = True
             except (HomeWizardCloudError, aiohttp.ClientError, TimeoutError) as exc:
+                if self._subscription_healthy:
+                    auth_refreshed = False
                 logger.warning("HomeWizard connection lost: {}", exc)
             delay, auth_refreshed, should_stop = await self._after_follow_attempt(
                 delay, auth_refreshed, stop_event
@@ -520,7 +528,6 @@ class HomeWizardThmClient:
         if self._subscription_established:
             # A session that subscribed and later dropped starts backoff over.
             delay = self._reconnect_delay_min
-            auth_refreshed = False
         if stop_event is not None and stop_event.is_set():
             return delay, auth_refreshed, True
         logger.info("Reconnecting to HomeWizard in {:.0f} seconds", delay)
@@ -567,6 +574,7 @@ class HomeWizardThmClient:
                 if payload is None:
                     continue
                 last_cloud_message = time.monotonic()
+                self._subscription_healthy = True
                 snapshot = self.handle_message(device_id, payload)
                 if snapshot is not None and on_update is not None:
                     on_update(snapshot)

@@ -31,7 +31,7 @@ Use humidity-plug-specific names so this can run beside the EnergyID apps on one
 - With `HUMIDITY_PLUG_CONSOLE_LOGGING=false`, read controller logs from the log file. The journal does not contain those lines.
 - Create the install venv from the system `python3`. Do not let a root `uv venv` link to `/root/.local/share/uv/python`.
 - Install the Pi venv from `uv.lock` with `uv sync --frozen --no-dev` when `uv` is available.
-- `ANKER_PLUG_HOST` is required. Reject the `env.example` placeholders for email, password, and `192.168.1.50`.
+- `ANKER_PLUG_HOST` is required. Reject the `env.example` placeholders for email, password, and `your_plug_host_here`.
 
 Never reuse `energyid-monitor` or `energyid-solarbank-monitor` paths, CLI names, or units.
 
@@ -100,6 +100,7 @@ From [anker-charging/ha-anker-solix-official](https://github.com/anker-charging/
 - Keep the stale check running while cloud discovery is failing
 - Retry a plug decision on the stale-check timer when the plug read or write confirmation fails
 - Do not treat an online-only cloud patch, or a repeated state with the same humidity, temperature, and battery, as a new humidity reading
+- Ignore invalid humidity and keep the last good reading until the stale timer expires
 - Temperature is logged; it is not part of the first control loop
 
 ## Commands

@@ -93,6 +93,7 @@ def _snapshot(
     temperature: float | None = 21.0,
     *,
     measurement_update: bool = True,
+    humidity_invalid: bool = False,
 ) -> MeterSnapshot:
     return MeterSnapshot(
         device_id="meter-1",
@@ -102,6 +103,7 @@ def _snapshot(
         online=False,
         received_at=clock.wall,
         measurement_update=measurement_update,
+        humidity_invalid=humidity_invalid,
     )
 
 
@@ -225,6 +227,34 @@ async def test_missing_humidity_turns_the_plug_off() -> None:
     await controller.handle_snapshot(_snapshot(clock, None))
 
     assert plug.writes == [False]
+
+
+@pytest.mark.asyncio
+async def test_invalid_humidity_keeps_the_last_good_reading() -> None:
+    plug = FakePlug(switch_on=True)
+    clock = Clock()
+    controller = await _started(plug, clock)
+    await controller.handle_snapshot(_snapshot(clock, 70.0))
+    assert plug.switch_on is True
+
+    await controller.handle_snapshot(_snapshot(clock, None, humidity_invalid=True))
+
+    assert plug.writes == []
+    assert plug.switch_on is True
+    assert controller.last_humidity_at == clock.wall
+
+
+@pytest.mark.asyncio
+async def test_missing_humidity_after_a_good_reading_waits_for_stale() -> None:
+    plug = FakePlug(switch_on=True)
+    clock = Clock()
+    controller = await _started(plug, clock)
+    await controller.handle_snapshot(_snapshot(clock, 70.0))
+
+    await controller.handle_snapshot(_snapshot(clock, None))
+
+    assert plug.writes == []
+    assert plug.switch_on is True
 
 
 @pytest.mark.asyncio
@@ -456,5 +486,8 @@ async def test_dry_run_logs_and_does_not_write() -> None:
     )
     await controller.start()
     await controller.handle_snapshot(_snapshot(clock, 70.0))
+    await controller.handle_snapshot(_snapshot(clock, 70.0))
     assert plug.writes == []
     assert plug.switch_on is False
+    status = await controller.plug.read_status()
+    assert status.switch_on is True

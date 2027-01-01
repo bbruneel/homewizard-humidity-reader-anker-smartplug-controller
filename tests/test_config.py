@@ -136,9 +136,23 @@ def test_example_placeholders_are_rejected() -> None:
             load_env_file=False,
         )
     with pytest.raises(ConfigError, match="ANKER_PLUG_HOST"):
-        load_settings(_base_env(ANKER_PLUG_HOST="192.168.1.50"), load_env_file=False)
+        load_settings(
+            _base_env(ANKER_PLUG_HOST="your_plug_host_here"), load_env_file=False
+        )
     with pytest.raises(ConfigError, match="ANKER_PLUG_HOST"):
-        load_plug_settings({"ANKER_PLUG_HOST": "192.168.1.50"}, load_env_file=False)
+        load_plug_settings(
+            {"ANKER_PLUG_HOST": "your_plug_host_here"}, load_env_file=False
+        )
+
+
+def test_real_plug_host_matching_the_old_sample_is_accepted() -> None:
+    settings = load_settings(
+        _base_env(ANKER_PLUG_HOST="192.168.1.50"), load_env_file=False
+    )
+    plug = load_plug_settings({"ANKER_PLUG_HOST": "192.168.1.50"}, load_env_file=False)
+
+    assert settings.anker_plug_host == "192.168.1.50"
+    assert plug.host == "192.168.1.50"
 
 
 def test_plug_port_and_device_id_ranges() -> None:

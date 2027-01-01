@@ -15,7 +15,7 @@ FALSE_VALUES = ("false", "0", "no", "off")
 
 PLACEHOLDER_EMAIL = "your_homewizard_email_here"
 PLACEHOLDER_PASSWORD = "your_homewizard_password_here"
-PLACEHOLDER_PLUG_HOST = "192.168.1.50"
+PLACEHOLDER_PLUG_HOST = "your_plug_host_here"
 DEFAULT_PLUG_PORT = 502
 DEFAULT_PLUG_DEVICE_ID = 1
 MIN_PLUG_PORT = 1

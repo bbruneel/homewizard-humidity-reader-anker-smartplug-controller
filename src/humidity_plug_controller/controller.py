@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Protocol
 
@@ -194,12 +194,22 @@ class HumidityController:
         """Log one meter reading and act when it carries a new humidity value."""
         async with self._lock:
             self._log_reading(snapshot)
+            if snapshot.humidity_invalid:
+                logger.warning(
+                    "Ignoring invalid humidity reading and keeping the last good value"
+                )
+                return
             if snapshot.humidity_pct is not None and not snapshot.measurement_update:
                 logger.info(
                     "Ignoring cloud update that repeated the last meter reading"
                 )
                 return
             if snapshot.humidity_pct is None:
+                if self.last_humidity_at is not None:
+                    logger.info(
+                        "Humidity missing from this update, keeping the last good reading"
+                    )
+                    return
                 await self._remember_and_apply(
                     humidity_pct=None, stale=True, honor_override=False
                 )
@@ -338,6 +348,11 @@ class HumidityController:
                 target,
                 decision.reason,
             )
+            simulate = getattr(self.plug, "simulate_switch", None)
+            if callable(simulate):
+                simulate(decision.turn_on)
+            self.switch_on = decision.turn_on
+            self.state_changed_at = self._monotonic()
             return True
         try:
             confirmed = await self.plug.set_switch(decision.turn_on)
@@ -538,6 +553,11 @@ class DryRunPlug:
 
     def __init__(self, inner: PlugPort) -> None:
         self._inner = inner
+        self._simulated_switch: bool | None = None
+
+    def simulate_switch(self, turn_on: bool) -> None:
+        """Remember the rehearsed switch without writing the real plug."""
+        self._simulated_switch = turn_on
 
     async def connect(self) -> None:
         await self._inner.connect()
@@ -546,7 +566,11 @@ class DryRunPlug:
         await self._inner.close()
 
     async def read_status(self) -> PlugStatus:
-        return await self._inner.read_status()
+        status = await self._inner.read_status()
+        if self._simulated_switch is None:
+            self._simulated_switch = status.switch_on
+            return status
+        return replace(status, switch_on=self._simulated_switch)
 
     async def set_switch(self, turn_on: bool) -> bool:
         raise PlugProbeError("Dry run must not write the plug switch")
