@@ -27,6 +27,7 @@ from humidity_plug_controller.anker_plug import main_probe  # noqa: E402
 from humidity_plug_controller.config import (  # noqa: E402
     ConfigError,
     load_plug_settings,
+    load_project_env,
 )
 from humidity_plug_controller.logging_config import setup_logging  # noqa: E402
 
@@ -54,6 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    load_project_env(str(ROOT / ".env"))
     setup_logging()
     try:
         settings = load_plug_settings()

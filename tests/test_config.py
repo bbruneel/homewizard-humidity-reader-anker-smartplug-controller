@@ -17,7 +17,7 @@ def _base_env(**overrides: str) -> dict[str, str]:
     values = {
         "HOMEWIZARD_EMAIL": "user@example.com",
         "HOMEWIZARD_PASSWORD": "super-secret-password",
-        "ANKER_PLUG_HOST": "192.168.1.50",
+        "ANKER_PLUG_HOST": "192.0.2.50",
     }
     values.update(overrides)
     return values
@@ -29,7 +29,7 @@ def test_load_settings_uses_plan_defaults() -> None:
     assert settings.homewizard_email == "user@example.com"
     assert settings.homewizard_password == "super-secret-password"
     assert settings.homewizard_device_id is None
-    assert settings.anker_plug_host == "192.168.1.50"
+    assert settings.anker_plug_host == "192.0.2.50"
     assert settings.anker_plug_port == 502
     assert settings.anker_plug_device_id == 1
     assert settings.control_mode == "high_humidity"
@@ -74,11 +74,11 @@ def test_settings_repr_redacts_password() -> None:
 
 def test_plug_settings_do_not_require_homewizard_credentials() -> None:
     settings = load_plug_settings(
-        {"ANKER_PLUG_HOST": "192.168.1.50"},
+        {"ANKER_PLUG_HOST": "192.0.2.50"},
         load_env_file=False,
     )
 
-    assert settings == PlugSettings(host="192.168.1.50", port=502, device_id=1)
+    assert settings == PlugSettings(host="192.0.2.50", port=502, device_id=1)
 
 
 def test_missing_password_raises() -> None:
@@ -112,3 +112,62 @@ def test_low_humidity_requires_on_below_off() -> None:
 def test_invalid_control_mode_raises() -> None:
     with pytest.raises(ConfigError, match="CONTROL_MODE"):
         load_settings(_base_env(CONTROL_MODE="fast"), load_env_file=False)
+
+
+def test_missing_plug_host_raises() -> None:
+    env = _base_env()
+    del env["ANKER_PLUG_HOST"]
+
+    with pytest.raises(ConfigError, match="ANKER_PLUG_HOST"):
+        load_settings(env, load_env_file=False)
+    with pytest.raises(ConfigError, match="ANKER_PLUG_HOST"):
+        load_plug_settings({}, load_env_file=False)
+
+
+def test_example_placeholders_are_rejected() -> None:
+    with pytest.raises(ConfigError, match="HOMEWIZARD_EMAIL"):
+        load_settings(
+            _base_env(HOMEWIZARD_EMAIL="your_homewizard_email_here"),
+            load_env_file=False,
+        )
+    with pytest.raises(ConfigError, match="HOMEWIZARD_PASSWORD"):
+        load_settings(
+            _base_env(HOMEWIZARD_PASSWORD="your_homewizard_password_here"),
+            load_env_file=False,
+        )
+    with pytest.raises(ConfigError, match="ANKER_PLUG_HOST"):
+        load_settings(
+            _base_env(ANKER_PLUG_HOST="your_plug_host_here"), load_env_file=False
+        )
+    with pytest.raises(ConfigError, match="ANKER_PLUG_HOST"):
+        load_plug_settings(
+            {"ANKER_PLUG_HOST": "your_plug_host_here"}, load_env_file=False
+        )
+
+
+def test_real_plug_host_matching_the_old_sample_is_accepted() -> None:
+    settings = load_settings(
+        _base_env(ANKER_PLUG_HOST="192.168.1.50"), load_env_file=False
+    )
+    plug = load_plug_settings({"ANKER_PLUG_HOST": "192.168.1.50"}, load_env_file=False)
+
+    assert settings.anker_plug_host == "192.168.1.50"
+    assert plug.host == "192.168.1.50"
+
+
+def test_plug_port_and_device_id_ranges() -> None:
+    with pytest.raises(ConfigError, match="ANKER_PLUG_PORT"):
+        load_plug_settings(
+            {"ANKER_PLUG_HOST": "192.0.2.50", "ANKER_PLUG_PORT": "99999"},
+            load_env_file=False,
+        )
+    with pytest.raises(ConfigError, match="ANKER_PLUG_DEVICE_ID"):
+        load_plug_settings(
+            {"ANKER_PLUG_HOST": "192.0.2.50", "ANKER_PLUG_DEVICE_ID": "0"},
+            load_env_file=False,
+        )
+    with pytest.raises(ConfigError, match="ANKER_PLUG_DEVICE_ID"):
+        load_plug_settings(
+            {"ANKER_PLUG_HOST": "192.0.2.50", "ANKER_PLUG_DEVICE_ID": "248"},
+            load_env_file=False,
+        )

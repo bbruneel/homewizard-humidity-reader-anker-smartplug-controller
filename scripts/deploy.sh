@@ -114,18 +114,22 @@ venv_is_usable() {
 
 if ! venv_is_usable; then
     ${SUDO} rm -rf "${INSTALL_DIR}/.venv"
-    if [ -n "${UV_BIN}" ]; then
-        # Pin the system interpreter. A root uv venv otherwise links to
-        # /root/.local/share/uv/python, which humidity-plug cannot execute.
-        ${SUDO} "${UV_BIN}" venv --python "${SYSTEM_PYTHON}" "${INSTALL_DIR}/.venv"
-    else
-        ${SUDO} "${SYSTEM_PYTHON}" -m venv "${INSTALL_DIR}/.venv"
-    fi
 fi
 
-if [ -n "${UV_BIN}" ]; then
+if [ -n "${UV_BIN}" ] && [ -f "${INSTALL_DIR}/uv.lock" ]; then
+    # Pin the system interpreter. A root uv venv otherwise links to
+    # /root/.local/share/uv/python, which humidity-plug cannot execute.
+    ${SUDO} "${UV_BIN}" sync --frozen --no-dev --python "${SYSTEM_PYTHON}" \
+        --directory "${INSTALL_DIR}"
+elif [ -n "${UV_BIN}" ]; then
+    if ! venv_is_usable; then
+        ${SUDO} "${UV_BIN}" venv --python "${SYSTEM_PYTHON}" "${INSTALL_DIR}/.venv"
+    fi
     ${SUDO} "${UV_BIN}" pip install --python "${VENV_PYTHON}" "${INSTALL_DIR}"
 else
+    if ! venv_is_usable; then
+        ${SUDO} "${SYSTEM_PYTHON}" -m venv "${INSTALL_DIR}/.venv"
+    fi
     ${SUDO} "${INSTALL_DIR}/.venv/bin/pip" install "${INSTALL_DIR}"
 fi
 

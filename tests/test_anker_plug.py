@@ -102,7 +102,7 @@ class FakePlug:
             raise PlugProbeError("input registers unavailable")
         if self.empty_input and function_code == "input":
             return [0] * count
-        if self.fail_batch and count >= 38:
+        if self.fail_batch and count >= 10:
             raise PlugProbeError("batch read unavailable")
         return [self.image.get(address + offset, 0) for offset in range(count)]
 
@@ -197,6 +197,10 @@ async def test_default_probe_reads_and_does_not_write() -> None:
     assert "serial" not in report.lower()
     assert FIXTURE_SERIAL not in report
     assert plug.reads[0][0] == 30000
+    assert all(
+        not (address <= SERIAL_REGISTER < address + count)
+        for address, count, _code in plug.reads
+    )
 
 
 class EmptyBatchIndividualOk(FakePlug):
@@ -206,7 +210,7 @@ class EmptyBatchIndividualOk(FakePlug):
         super().__init__()
         # Model batch and the later individual model read use the same
         # address and count, so only the first batch pass returns zeros.
-        self._blank_batches = {(30000, 38), (32768, 5)}
+        self._blank_batches = {(30000, 5), (30017, 21), (32768, 5)}
 
     async def read_registers(
         self, address: int, count: int, function_code: str
@@ -228,7 +232,7 @@ class BlankStatusBatchIndividualOk(FakePlug):
         self, address: int, count: int, function_code: str
     ) -> list[int]:
         self.reads.append((address, count, function_code))
-        if function_code == "input" and (address, count) == (30000, 38):
+        if function_code == "input" and (address, count) == (30017, 21):
             return [0] * count
         if function_code == "holding":
             raise PlugProbeError("holding unavailable")

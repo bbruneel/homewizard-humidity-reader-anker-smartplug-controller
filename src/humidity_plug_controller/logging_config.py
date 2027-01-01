@@ -17,10 +17,9 @@ import re
 import sys
 from pathlib import Path
 
-from dotenv import load_dotenv
 from loguru import logger
 
-load_dotenv(override=False)
+from humidity_plug_controller.config import TRUE_VALUES, load_project_env
 
 DEFAULT_LOG_LEVEL = "INFO"
 LOG_LEVEL_ENV_VAR = "HUMIDITY_PLUG_LOG_LEVEL"
@@ -36,7 +35,6 @@ FALLBACK_LOG_FILE = (
 )
 LOG_RETENTION_DAYS = 30
 DEFAULT_CONSOLE_LOGGING = "false"
-TRUE_VALUES = ("true", "1", "yes", "on")
 
 SENSITIVE_ENV_VARS = ("HOMEWIZARD_PASSWORD",)
 
@@ -153,6 +151,7 @@ def setup_logging(
     log_file: str | Path | None = None, log_level: str | None = None
 ) -> Path:
     """Configure loguru logger with file rotation, compression, and retention."""
+    load_project_env()
     logger.remove()
 
     if log_file is None:

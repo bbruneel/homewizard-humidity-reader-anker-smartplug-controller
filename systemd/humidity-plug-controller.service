@@ -13,6 +13,12 @@ Environment=HUMIDITY_PLUG_LOG_FILE=/var/log/humidity-plug-controller/humidity-pl
 ExecStart=/var/lib/humidity-plug-controller/.venv/bin/humidity-plug-controller
 Restart=on-failure
 RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/humidity-plug-controller /var/log/humidity-plug-controller
 
 [Install]
 WantedBy=multi-user.target

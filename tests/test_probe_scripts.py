@@ -30,7 +30,7 @@ def test_plug_probe_loads_without_homewizard_credentials(
 ) -> None:
     monkeypatch.delenv("HOMEWIZARD_EMAIL", raising=False)
     monkeypatch.delenv("HOMEWIZARD_PASSWORD", raising=False)
-    monkeypatch.setenv("ANKER_PLUG_HOST", "192.168.1.50")
+    monkeypatch.setenv("ANKER_PLUG_HOST", "192.0.2.50")
     monkeypatch.setenv("ANKER_PLUG_PORT", "502")
     monkeypatch.setenv("ANKER_PLUG_DEVICE_ID", "1")
     module = load_script("test_plug.py")
@@ -47,7 +47,7 @@ def test_plug_probe_loads_without_homewizard_credentials(
     module.setup_logging = lambda: None
     assert module.main([]) == 0
     assert seen == {
-        "host": "192.168.1.50",
+        "host": "192.0.2.50",
         "port": 502,
         "device_id": 1,
         "write": None,

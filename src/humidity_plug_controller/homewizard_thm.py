@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import math
 import sys
 import time
 from collections.abc import Callable
@@ -83,6 +84,7 @@ class MeterSnapshot:
     online: bool | None
     received_at: datetime
     measurement_update: bool = True
+    humidity_invalid: bool = False
 
 
 def select_meter(devices: list[CloudDevice], device_id: str | None) -> CloudDevice:
@@ -115,9 +117,19 @@ def _as_float(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         return None
+    if not math.isfinite(number):
+        return None
+    return number
+
+
+def _as_humidity(value: Any) -> float | None:
+    number = _as_float(value)
+    if number is None or number < 0 or number > 100:
+        return None
+    return number
 
 
 MEASUREMENT_KEYS = (KEY_TEMPERATURE, KEY_HUMIDITY, KEY_BATTERY)
@@ -130,7 +142,7 @@ def _measurement_values(message: dict[str, Any] | None) -> tuple[Any, Any, Any]:
     battery = state.get(KEY_BATTERY)
     return (
         _as_float(state.get(KEY_TEMPERATURE)),
-        _as_float(state.get(KEY_HUMIDITY)),
+        _as_humidity(state.get(KEY_HUMIDITY)),
         None if battery is None else str(battery),
     )
 
@@ -157,8 +169,12 @@ def snapshot_from_message(
     if not isinstance(state, dict):
         return None
     temperature = _as_float(state.get(KEY_TEMPERATURE))
-    humidity = _as_float(state.get(KEY_HUMIDITY))
-    if temperature is None and humidity is None:
+    humidity = _as_humidity(state.get(KEY_HUMIDITY))
+    raw_humidity = state.get(KEY_HUMIDITY)
+    humidity_invalid = raw_humidity is not None and humidity is None
+    if humidity_invalid:
+        logger.warning("Ignoring humidity reading outside 0-100 or not a finite number")
+    if temperature is None and humidity is None and raw_humidity is None:
         return None
     battery = state.get(KEY_BATTERY)
     online = message.get("online")
@@ -172,34 +188,57 @@ def snapshot_from_message(
         online=online if isinstance(online, bool) else None,
         received_at=received_at or datetime.now(timezone.utc),
         measurement_update=measurement_update,
+        humidity_invalid=humidity_invalid,
     )
 
 
+def patch_needs_full_state(patch: list[Any]) -> bool:
+    """Return True when a patch uses move or copy and needs a fresh snapshot."""
+    for operation in patch:
+        if isinstance(operation, dict) and operation.get("op") in ("move", "copy"):
+            return True
+    return False
+
+
+def _patch_parts(message: dict[str, Any], path: object) -> list[str]:
+    parts = [
+        part.replace("~1", "/").replace("~0", "~")
+        for part in str(path).split("/")
+        if part
+    ]
+    if parts and parts[0] not in message and isinstance(message.get("state"), dict):
+        return ["state", *parts]
+    return parts
+
+
+def _patch_parent(message: dict[str, Any], parts: list[str]) -> dict[str, Any] | None:
+    target: Any = message
+    for part in parts[:-1]:
+        if isinstance(target, dict):
+            target = target.setdefault(part, {})
+        else:
+            return None
+    return target if isinstance(target, dict) else None
+
+
 def apply_patch(message: dict[str, Any], patch: list[Any]) -> None:
-    """Apply JSON Patch replace/add operations to a stored device message."""
+    """Apply JSON Patch replace, add, and remove operations to stored state."""
     for operation in patch:
         if not isinstance(operation, dict):
             continue
-        if operation.get("op") not in ("replace", "add"):
+        op = operation.get("op")
+        if op not in ("replace", "add", "remove"):
             continue
-        parts = [
-            part.replace("~1", "/").replace("~0", "~")
-            for part in str(operation.get("path", "")).split("/")
-            if part
-        ]
+        parts = _patch_parts(message, operation.get("path", ""))
         if not parts:
             continue
-        if parts[0] not in message and isinstance(message.get("state"), dict):
-            parts = ["state", *parts]
-        target: Any = message
-        for part in parts[:-1]:
-            if isinstance(target, dict):
-                target = target.setdefault(part, {})
-            else:
-                target = None
-                break
-        if isinstance(target, dict):
-            target[parts[-1]] = operation.get("value")
+        target = _patch_parent(message, parts)
+        if target is None:
+            continue
+        if op == "remove":
+            target.pop(parts[-1], None)
+            continue
+        target[parts[-1]] = operation.get("value")
 
 
 class HomeWizardThmClient:
@@ -235,6 +274,7 @@ class HomeWizardThmClient:
         self._heartbeat = heartbeat
         self._poll_interval = poll_interval
         self._subscription_established = False
+        self._subscription_healthy = False
         self._token: str | None = None
         self._token_deadline = 0.0
         self._message_id = 0
@@ -385,6 +425,10 @@ class HomeWizardThmClient:
             if previous is None:
                 return None
             patch = payload.get("patch") or []
+            if patch_needs_full_state(patch):
+                raise HomeWizardCloudError(
+                    "Unsupported JSON Patch operation, resubscribing for full state"
+                )
             apply_patch(previous, patch)
             message = previous
             # An online-only patch repeats the stored humidity. That is not a
@@ -449,6 +493,7 @@ class HomeWizardThmClient:
         auth_refreshed = False
         while stop_event is None or not stop_event.is_set():
             self._subscription_established = False
+            self._subscription_healthy = False
             try:
                 await self._follow_once(device_id, on_update, stop_event)
                 delay = self._reconnect_delay_min
@@ -456,7 +501,8 @@ class HomeWizardThmClient:
             except asyncio.CancelledError:
                 raise
             except HomeWizardAuthError:
-                if self._subscription_established:
+                if self._subscription_healthy:
+                    # A session that delivered data gets one fresh sign-in.
                     auth_refreshed = False
                 if auth_refreshed:
                     raise
@@ -464,17 +510,31 @@ class HomeWizardThmClient:
                 self._token = None
                 auth_refreshed = True
             except (HomeWizardCloudError, aiohttp.ClientError, TimeoutError) as exc:
+                if self._subscription_healthy:
+                    auth_refreshed = False
                 logger.warning("HomeWizard connection lost: {}", exc)
-            if self._subscription_established:
-                # A session that subscribed and later dropped starts backoff over.
-                delay = self._reconnect_delay_min
-                auth_refreshed = False
-            if stop_event is not None and stop_event.is_set():
+            delay, auth_refreshed, should_stop = await self._after_follow_attempt(
+                delay, auth_refreshed, stop_event
+            )
+            if should_stop:
                 return
-            logger.info("Reconnecting to HomeWizard in {:.0f} seconds", delay)
-            await self._sleep_or_stop(delay, stop_event)
-            if not self._subscription_established:
-                delay = min(delay * 2, self._reconnect_delay_max)
+
+    async def _after_follow_attempt(
+        self,
+        delay: float,
+        auth_refreshed: bool,
+        stop_event: asyncio.Event | None,
+    ) -> tuple[float, bool, bool]:
+        if self._subscription_established:
+            # A session that subscribed and later dropped starts backoff over.
+            delay = self._reconnect_delay_min
+        if stop_event is not None and stop_event.is_set():
+            return delay, auth_refreshed, True
+        logger.info("Reconnecting to HomeWizard in {:.0f} seconds", delay)
+        await self._sleep_or_stop(delay, stop_event)
+        if not self._subscription_established:
+            delay = min(delay * 2, self._reconnect_delay_max)
+        return delay, auth_refreshed, False
 
     async def _follow_once(
         self,
@@ -514,6 +574,7 @@ class HomeWizardThmClient:
                 if payload is None:
                     continue
                 last_cloud_message = time.monotonic()
+                self._subscription_healthy = True
                 snapshot = self.handle_message(device_id, payload)
                 if snapshot is not None and on_update is not None:
                     on_update(snapshot)

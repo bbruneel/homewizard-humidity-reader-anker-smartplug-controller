@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Protocol
 
@@ -33,6 +33,7 @@ from humidity_plug_controller.homewizard_thm import (
 
 STALE_CHECK_SECONDS = 60.0
 RETRY_DELAY_SECONDS = 15.0
+AUTH_RETRY_DELAY_SECONDS = 3600.0
 # A rise this large between readings can match post-charge cooldown.
 TEMPERATURE_JUMP_C = 2.0
 
@@ -193,12 +194,22 @@ class HumidityController:
         """Log one meter reading and act when it carries a new humidity value."""
         async with self._lock:
             self._log_reading(snapshot)
+            if snapshot.humidity_invalid:
+                logger.warning(
+                    "Ignoring invalid humidity reading and keeping the last good value"
+                )
+                return
             if snapshot.humidity_pct is not None and not snapshot.measurement_update:
                 logger.info(
                     "Ignoring cloud update that repeated the last meter reading"
                 )
                 return
             if snapshot.humidity_pct is None:
+                if self.last_humidity_at is not None:
+                    logger.info(
+                        "Humidity missing from this update, keeping the last good reading"
+                    )
+                    return
                 await self._remember_and_apply(
                     humidity_pct=None, stale=True, honor_override=False
                 )
@@ -331,6 +342,18 @@ class HumidityController:
     async def _write(self, decision: SwitchDecision) -> bool:
         assert decision.turn_on is not None
         target = "on" if decision.turn_on else "off"
+        if getattr(self.plug, "dry_run", False):
+            logger.info(
+                "Dry run: would set plug {} ({})",
+                target,
+                decision.reason,
+            )
+            simulate = getattr(self.plug, "simulate_switch", None)
+            if callable(simulate):
+                simulate(decision.turn_on)
+            self.switch_on = decision.turn_on
+            self.state_changed_at = self._monotonic()
+            return True
         try:
             confirmed = await self.plug.set_switch(decision.turn_on)
         except PlugProbeError as exc:
@@ -363,6 +386,8 @@ async def run_controller(
     stop_event: asyncio.Event | None = None,
     stale_check_seconds: float = STALE_CHECK_SECONDS,
     retry_delay_seconds: float = RETRY_DELAY_SECONDS,
+    auth_retry_delay_seconds: float = AUTH_RETRY_DELAY_SECONDS,
+    dry_run: bool = False,
 ) -> None:
     """Keep humidity control running until stopped."""
     stop = stop_event or asyncio.Event()
@@ -374,6 +399,9 @@ async def run_controller(
         settings.anker_plug_port,
         settings.anker_plug_device_id,
     )
+    if dry_run:
+        logger.info("Dry run enabled. Plug writes are disabled.")
+        plug_client = DryRunPlug(plug_client)
     controller = HumidityController(settings, plug_client)
     updates: asyncio.Queue[MeterSnapshot] = asyncio.Queue()
 
@@ -407,6 +435,7 @@ async def run_controller(
                 on_update,
                 stop,
                 retry_delay_seconds,
+                auth_retry_delay_seconds,
             )
         finally:
             stale_task.cancel()
@@ -428,13 +457,23 @@ async def _run_subscription_loop(
     on_update: Callable[[MeterSnapshot], None],
     stop: asyncio.Event,
     retry_delay_seconds: float,
+    auth_retry_delay_seconds: float,
 ) -> None:
     """Discover the meter and follow it until stopped."""
     while not stop.is_set():
         try:
             meters = await client.list_meters()
             selected = select_meter(meters, settings.homewizard_device_id)
-        except (HomeWizardCloudError, HomeWizardAuthError) as exc:
+        except HomeWizardAuthError as exc:
+            logger.error(
+                "HomeWizard login was rejected. Fix HOMEWIZARD_EMAIL and "
+                "HOMEWIZARD_PASSWORD. Retrying in {:.0f} seconds: {}",
+                auth_retry_delay_seconds,
+                exc,
+            )
+            await _wait_or_stop(stop, auth_retry_delay_seconds)
+            continue
+        except HomeWizardCloudError as exc:
             logger.error("Humidity meter discovery failed: {}", exc)
             await _wait_or_stop(stop, retry_delay_seconds)
             continue
@@ -443,6 +482,7 @@ async def _run_subscription_loop(
         follow_task = asyncio.create_task(
             client.follow(selected.device_id, on_update, stop)
         )
+        auth_failed = False
         try:
             await _control_loop(controller, updates, stop, follow_task)
         finally:
@@ -452,10 +492,19 @@ async def _run_subscription_loop(
                 await follow_task
             except asyncio.CancelledError:
                 pass
+            except HomeWizardAuthError as exc:
+                auth_failed = True
+                logger.error(
+                    "HomeWizard login was rejected. Fix HOMEWIZARD_EMAIL and "
+                    "HOMEWIZARD_PASSWORD. Retrying in {:.0f} seconds: {}",
+                    auth_retry_delay_seconds,
+                    exc,
+                )
             except Exception as exc:
                 logger.error("Humidity subscription stopped: {}", exc)
         if not stop.is_set():
-            await _wait_or_stop(stop, retry_delay_seconds)
+            delay = auth_retry_delay_seconds if auth_failed else retry_delay_seconds
+            await _wait_or_stop(stop, delay)
 
 
 async def _stale_loop(
@@ -495,3 +544,33 @@ async def _wait_or_stop(stop: asyncio.Event, delay: float) -> None:
         await asyncio.wait_for(stop.wait(), timeout=delay)
     except TimeoutError:
         return
+
+
+class DryRunPlug:
+    """Read the real plug, but never write the switch."""
+
+    dry_run = True
+
+    def __init__(self, inner: PlugPort) -> None:
+        self._inner = inner
+        self._simulated_switch: bool | None = None
+
+    def simulate_switch(self, turn_on: bool) -> None:
+        """Remember the rehearsed switch without writing the real plug."""
+        self._simulated_switch = turn_on
+
+    async def connect(self) -> None:
+        await self._inner.connect()
+
+    async def close(self) -> None:
+        await self._inner.close()
+
+    async def read_status(self) -> PlugStatus:
+        status = await self._inner.read_status()
+        if self._simulated_switch is None:
+            self._simulated_switch = status.switch_on
+            return status
+        return replace(status, switch_on=self._simulated_switch)
+
+    async def set_switch(self, turn_on: bool) -> bool:
+        raise PlugProbeError("Dry run must not write the plug switch")

@@ -40,7 +40,7 @@ chmod +x scripts/deploy.sh
 The script:
 
 - creates `/var/lib/humidity-plug-controller`
-- copies the application and installs it into `.venv`
+- copies the application and installs it from `uv.lock` with `uv sync --frozen --no-dev`
 - creates `.env` from `env.example` when `.env` does not already exist
 - creates `/var/log/humidity-plug-controller`
 - creates the `humidity-plug` system user
@@ -52,7 +52,7 @@ It does **not** start the service. Edit the installed `.env`, run the probes, co
 sudo nano /var/lib/humidity-plug-controller/.env
 ```
 
-Set `HOMEWIZARD_EMAIL`, `HOMEWIZARD_PASSWORD`, and `ANKER_PLUG_HOST`. Set `HOMEWIZARD_DEVICE_ID` when the account has more than one Temperature Humidity Meter. Keep `CONTROL_MODE` matched to the attached load. Never commit that `.env` file.
+Set `HOMEWIZARD_EMAIL`, `HOMEWIZARD_PASSWORD`, and `ANKER_PLUG_HOST`. Replace the `env.example` placeholders. Set `HOMEWIZARD_DEVICE_ID` when the account has more than one Temperature Humidity Meter. Keep `CONTROL_MODE` matched to the attached load. If a password contains spaces, `#`, or quotes, wrap it in double quotes. Never commit that `.env` file.
 
 ## Manual install
 
@@ -71,8 +71,7 @@ sudo cp -a src pyproject.toml uv.lock env.example README.md /var/lib/humidity-pl
 sudo cp scripts/test_humidity.py scripts/test_plug.py /var/lib/humidity-plug-controller/scripts/
 if command -v uv >/dev/null; then
   UV_BIN="$(command -v uv)"
-  sudo "$UV_BIN" venv --python /usr/bin/python3 /var/lib/humidity-plug-controller/.venv
-  sudo "$UV_BIN" pip install --python /var/lib/humidity-plug-controller/.venv/bin/python /var/lib/humidity-plug-controller
+  sudo "$UV_BIN" sync --frozen --no-dev --python /usr/bin/python3 --directory /var/lib/humidity-plug-controller
 else
   sudo python3 -m venv /var/lib/humidity-plug-controller/.venv
   sudo /var/lib/humidity-plug-controller/.venv/bin/pip install /var/lib/humidity-plug-controller
@@ -117,6 +116,8 @@ tail -f /var/log/humidity-plug-controller/humidity-plug-controller.log
 
 With the default `HUMIDITY_PLUG_CONSOLE_LOGGING=false`, the controller writes humidity decisions and plug actions to the log file. `journalctl -u humidity-plug-controller.service` shows unit start, stop, and process errors. It does not show those controller lines unless console logging is turned on.
 
+The unit runs as `humidity-plug` with `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, and restricted address families. It can write only the install directory and the log directory.
+
 Stop it with:
 
 ```bash
@@ -130,6 +131,18 @@ sudo systemctl stop humidity-plug-controller.service
 ./scripts/deploy.sh
 sudo systemctl start humidity-plug-controller.service
 ```
+
+## Troubleshooting
+
+| Symptom | What to do |
+| --- | --- |
+| Service starts, then logs a placeholder error | Edit `/var/lib/humidity-plug-controller/.env` and replace the sample email, password, and plug host. |
+| Login rejected | Fix the HomeWizard credentials. The service retries after one hour and keeps the stale check running. |
+| Plug probe fails while the service is running | Stop the unit first. The plug accepts one Modbus client at a time. |
+| Journal shows only start and stop | Read `/var/log/humidity-plug-controller/humidity-plug-controller.log`. |
+| Password works in a shell probe but not in systemd | Quote values that contain spaces, `#`, or quotes. |
+
+Modbus TCP on the plug has no password. Keep the plug on the home LAN.
 
 ## Cloud risk and the later local API
 

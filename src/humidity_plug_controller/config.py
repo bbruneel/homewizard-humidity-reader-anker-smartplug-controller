@@ -13,9 +13,15 @@ STALE_ACTIONS = ("off", "hold")
 TRUE_VALUES = ("true", "1", "yes", "on")
 FALSE_VALUES = ("false", "0", "no", "off")
 
-DEFAULT_PLUG_HOST = "192.168.1.50"
+PLACEHOLDER_EMAIL = "your_homewizard_email_here"
+PLACEHOLDER_PASSWORD = "your_homewizard_password_here"
+PLACEHOLDER_PLUG_HOST = "your_plug_host_here"
 DEFAULT_PLUG_PORT = 502
 DEFAULT_PLUG_DEVICE_ID = 1
+MIN_PLUG_PORT = 1
+MAX_PLUG_PORT = 65535
+MIN_PLUG_DEVICE_ID = 1
+MAX_PLUG_DEVICE_ID = 247
 DEFAULT_CONTROL_MODE = "high_humidity"
 DEFAULT_HUMIDITY_ON_PCT = 65.0
 DEFAULT_HUMIDITY_OFF_PCT = 55.0
@@ -63,13 +69,19 @@ def _parse_float(environ: Mapping[str, str], name: str, default: float) -> float
         raise ConfigError(f"{name} must be a number, got {raw!r}") from exc
 
 
-def _parse_bool(environ: Mapping[str, str], name: str, default: bool) -> bool:
-    raw = _env(environ, name, default="true" if default else "false").lower()
-    if raw in TRUE_VALUES:
+def parse_bool_text(raw: str, name: str) -> bool:
+    """Parse a boolean environment value."""
+    normalized = raw.strip().lower()
+    if normalized in TRUE_VALUES:
         return True
-    if raw in FALSE_VALUES:
+    if normalized in FALSE_VALUES:
         return False
     raise ConfigError(f"{name} must be a boolean, got {raw!r}")
+
+
+def _parse_bool(environ: Mapping[str, str], name: str, default: bool) -> bool:
+    raw = _env(environ, name, default="true" if default else "false")
+    return parse_bool_text(raw, name)
 
 
 def _require_range(name: str, value: float, minimum: float, maximum: float) -> None:
@@ -87,6 +99,15 @@ def _require_non_negative(name: str, value: int) -> None:
 def _require_positive(name: str, value: int) -> None:
     if value <= 0:
         raise ConfigError(f"{name} must be > 0, got {value}")
+
+
+def _reject_placeholder(name: str, value: str, placeholder: str) -> str:
+    if value == placeholder:
+        raise ConfigError(
+            f"{name} is still the env.example placeholder. "
+            "Replace it with the real value."
+        )
+    return value
 
 
 @dataclass(frozen=True)
@@ -137,11 +158,19 @@ class Settings:
         )
 
 
+def load_project_env(env_file: str | None = None) -> None:
+    """Load `.env` without overriding values already in the process."""
+    if env_file:
+        load_dotenv(env_file, override=False)
+        return
+    load_dotenv(override=False)
+
+
 def _environ(
     environ: Mapping[str, str] | None, *, load_env_file: bool
 ) -> Mapping[str, str]:
     if load_env_file:
-        load_dotenv(override=False)
+        load_project_env()
     return os.environ if environ is None else environ
 
 
@@ -154,13 +183,19 @@ def load_plug_settings(
     values = _environ(environ, load_env_file=load_env_file)
     plug_port = _parse_int(values, "ANKER_PLUG_PORT", DEFAULT_PLUG_PORT)
     plug_device_id = _parse_int(values, "ANKER_PLUG_DEVICE_ID", DEFAULT_PLUG_DEVICE_ID)
-    _require_positive("ANKER_PLUG_PORT", plug_port)
-    _require_positive("ANKER_PLUG_DEVICE_ID", plug_device_id)
-    return PlugSettings(
-        host=_env(values, "ANKER_PLUG_HOST", default=DEFAULT_PLUG_HOST),
-        port=plug_port,
-        device_id=plug_device_id,
+    _require_range("ANKER_PLUG_PORT", plug_port, MIN_PLUG_PORT, MAX_PLUG_PORT)
+    _require_range(
+        "ANKER_PLUG_DEVICE_ID",
+        plug_device_id,
+        MIN_PLUG_DEVICE_ID,
+        MAX_PLUG_DEVICE_ID,
     )
+    host = _reject_placeholder(
+        "ANKER_PLUG_HOST",
+        _env(values, "ANKER_PLUG_HOST"),
+        PLACEHOLDER_PLUG_HOST,
+    )
+    return PlugSettings(host=host, port=plug_port, device_id=plug_device_id)
 
 
 def load_settings(
@@ -209,9 +244,18 @@ def load_settings(
     _require_non_negative("MIN_OFF_SECONDS", min_off_seconds)
     _require_positive("STALE_AFTER_SECONDS", stale_after_seconds)
 
+    email = _reject_placeholder(
+        "HOMEWIZARD_EMAIL", _env(values, "HOMEWIZARD_EMAIL"), PLACEHOLDER_EMAIL
+    )
+    password = _reject_placeholder(
+        "HOMEWIZARD_PASSWORD",
+        _env(values, "HOMEWIZARD_PASSWORD"),
+        PLACEHOLDER_PASSWORD,
+    )
+
     return Settings(
-        homewizard_email=_env(values, "HOMEWIZARD_EMAIL"),
-        homewizard_password=_env(values, "HOMEWIZARD_PASSWORD"),
+        homewizard_email=email,
+        homewizard_password=password,
         homewizard_device_id=_optional_env(values, "HOMEWIZARD_DEVICE_ID"),
         anker_plug_host=plug.host,
         anker_plug_port=plug.port,
