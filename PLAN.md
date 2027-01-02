@@ -5,7 +5,7 @@ A long-running Python service on a Raspberry Pi that:
 1. Reads the **HomeWizard Temperature Humidity Meter**.
 2. Switches an **Anker SOLIX Smart Plug Gen 2** from those readings.
 
-This repository is only for that humidity-to-plug loop. The HomeWizard P1 meter reader and the EnergyID uploader belong in a separate project.
+This repository is only for that humidity-to-plug loop.
 
 Operators should follow [README.md](README.md) for first run and [DEPLOYMENT.md](DEPLOYMENT.md) for the Pi install. This file is the design history.
 
@@ -19,7 +19,7 @@ The humidity meter has no official local API, so readings come from the **unoffi
 
 | Fact | Consequence |
 | --- | --- |
-| The Temperature Humidity Meter (`HWE-TMP`) is battery powered and has no local API. Official docs list API v1 as not planned and API v2 as “exploring alternatives”. | There is no P1-style `/api/measurement` call and no bearer-token flow for this meter. |
+| The Temperature Humidity Meter (`HWE-TMP`) is battery powered and has no local API. Official docs list API v1 as not planned and API v2 as “exploring alternatives”. | Readings come from the unofficial HomeWizard cloud, not a local `/api/measurement` call. |
 | The meter measures every 5 minutes and uploads about once an hour. It uploads sooner if temperature changes by 1 °C or humidity by about 5 percentage points. | This is **slow automation**. It cannot drive a second-by-second bathroom fan. |
 | Between uploads the cloud may report the meter as offline. Last known values remain valid. | Keep last temperature/humidity in memory. Treat `online: false` as normal. |
 | After charging or a firmware update the meter pauses measurements for up to half an hour, and temperature can read high during cooldown. | Ignore or freeze control while readings are clearly invalid or stale. |
@@ -35,10 +35,9 @@ None of the existing community projects is a ready-made Python library for this 
 | Source | Use it for | Do not |
 | --- | --- | --- |
 | [antecransberg/homewizard-thm-cloud](https://github.com/antecransberg/homewizard-thm-cloud) | Device-specific cloud client: login, meter discovery, WebSocket subscribe, temperature/humidity field names. Closest Python example. | Import it as a dependency. It is a Home Assistant integration, version `0.1.0`, with **no license file**. Reimplement the behaviour. |
-| [MauroDruwel/homewizard-cloud](https://github.com/MauroDruwel/homewizard-cloud) | Library shape: MIT, Python 3.11+, reconnect, token refresh, tests. | Expect it to read this meter. It currently streams **P1 meters only**. |
+| [MauroDruwel/homewizard-cloud](https://github.com/MauroDruwel/homewizard-cloud) | Library shape: MIT, Python 3.11+, reconnect, token refresh, tests. | Expect it to read this humidity meter. |
 | [jtebbens/com.homewizard](https://github.com/jtebbens/com.homewizard) | Behaviour notes: hourly batches, last known values, field names, battery as text such as `medium`. | Copy Homey source. That project is **GPL-3**. |
 | [anker-charging/ha-anker-solix-official](https://github.com/anker-charging/ha-anker-solix-official) | Official Smart Plug Gen 2 register map and switch semantics. MIT. | Depend on Home Assistant. |
-| [Anker-Solarbank-Max-EnergyID.eu](https://github.com/bbruneel/Anker-Solarbank-Max-EnergyID.eu) | Local `pymodbus` client, YAML register maps, `src/` layout, `uv`, `loguru`, `.env`, deploy style. | Copy EnergyID upload, SQLite webhook queue, or one-shot cron. |
 
 Skip [thomluther/anker-solix-api](https://github.com/thomluther/anker-solix-api) for Gen 2 plug control. That library is unofficial cloud/MQTT and is aimed more at the older plug.
 
@@ -62,7 +61,7 @@ anker_plug.py         local Modbus TCP read status / write power switch
 Anker SOLIX Smart Plug Gen 2
 ```
 
-Proposed layout, matching the sibling Pi apps:
+Proposed layout:
 
 ```
 PLAN.md
@@ -88,17 +87,17 @@ tests/
 
 CLI: `humidity-plug-controller`.
 
-Co-install on the same Pi as the EnergyID apps by using unique paths:
+Install names:
 
 - Install dir: `/var/lib/humidity-plug-controller`
 - Log file: `/var/log/humidity-plug-controller/humidity-plug-controller.log`
 - systemd: `humidity-plug-controller.service` as a **long-running** unit, not a timer
 
-Python **3.11+**, package manager **uv**, same as the sibling projects.
+Python **3.11+**, package manager **uv**.
 
 ## Humidity reader
 
-The meter works on 2.4 GHz Wi-Fi and does **not** need a P1 meter, hub, or bridge. Readings are available in the HomeWizard app. This service reads the same account through the unofficial cloud.
+The meter works on 2.4 GHz Wi-Fi and does **not** need a hub or bridge. Readings are available in the HomeWizard app. This service reads the same account through the unofficial cloud.
 
 Client flow:
 
@@ -253,15 +252,14 @@ Status: implemented. `controller.py` applies the humidity band, minimum on and o
 ### 6. Docs and deploy
 
 - README: pairing reminder, Modbus enable steps, env vars, probe commands, systemd
-- `DEPLOYMENT.md` with install paths that do not clash with `energyid-monitor` or `energyid-solarbank-monitor`
+- `DEPLOYMENT.md` with humidity-plug install paths
 - Note the unofficial cloud risk and the later local-API swap
 
-Status: implemented. The README covers pairing, Modbus enable, env vars, probes, and systemd. `DEPLOYMENT.md` and `scripts/deploy.sh` install to `/var/lib/humidity-plug-controller` with log directory `/var/log/humidity-plug-controller` and unit `humidity-plug-controller.service`. Those paths stay separate from `energyid-monitor` and `energyid-solarbank-monitor`. The service runs as `humidity-plug` and is not started by the deploy script. A manual reinstall keeps an existing service user and `.env`. Manual `uv` commands use the binary found in the login shell, because root often cannot see a user install of `uv`. The install virtual environment uses the system `python3`, because a root `uv venv` links to an interpreter under `/root` that `humidity-plug` cannot execute. With console logging left off, controller lines are in the log file; the journal shows unit lifecycle and process errors. The unofficial cloud risk and the later swap of `homewizard_thm.py` are documented.
+Status: implemented. The README covers pairing, Modbus enable, env vars, probes, and systemd. `DEPLOYMENT.md` and `scripts/deploy.sh` install to `/var/lib/humidity-plug-controller` with log directory `/var/log/humidity-plug-controller` and unit `humidity-plug-controller.service`. The service runs as `humidity-plug` and is not started by the deploy script. A manual reinstall keeps an existing service user and `.env`. Manual `uv` commands use the binary found in the login shell, because root often cannot see a user install of `uv`. The install virtual environment uses the system `python3`, because a root `uv venv` links to an interpreter under `/root` that `humidity-plug` cannot execute. With console logging left off, controller lines are in the log file; the journal shows unit lifecycle and process errors. The unofficial cloud risk and the later swap of `homewizard_thm.py` are documented.
 
 ## Out of scope
 
-- HomeWizard P1 meter reading, gas, water, or electricity
-- EnergyID uploads
+- Gas, water, or electricity meter reading
 - Home Assistant as a dependency
 - Anker cloud / MQTT plug control
 - Copying GPL Homey sources or unlicensed Home Assistant integration files into this repo
