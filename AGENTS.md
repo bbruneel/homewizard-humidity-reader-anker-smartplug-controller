@@ -130,7 +130,8 @@ uv run python scripts/test_plug.py --write off
 # Phase 5 controller tests use fake humidity samples and a fake plug.
 # Do not start the daemon from unit tests against a live plug.
 
-# Phase 6 Linux install. The script does not start the service.
+# Phase 6 Linux install. Operators install a GitHub release archive.
+# The script does not start the service.
 # ./scripts/deploy.sh
 ```
 

@@ -17,6 +17,7 @@ Confirm the load attached to the plug before starting the service. The default s
 ## Prerequisites
 
 - Linux host with Python 3.11 or newer, such as a Raspberry Pi or Ubuntu machine
+- `curl` and `tar` to download and unpack a release
 - `uv`, or `python3-venv` if `uv` is not installed
 - HomeWizard Temperature Humidity Meter paired in the HomeWizard app
 - Anker SOLIX Smart Plug Gen 2 with Modbus TCP enabled
@@ -25,12 +26,25 @@ Confirm the load attached to the plug before starting the service. The default s
 
 The meter uses 2.4 GHz Wi-Fi. It does not need a hub or bridge.
 
-## Automated install
+## Download a release
 
-From the repository root:
+Install from a tagged [GitHub release](https://github.com/bbruneel/homewizard-humidity-reader-anker-smartplug-controller/releases). The current release is [v1.0.0](https://github.com/bbruneel/homewizard-humidity-reader-anker-smartplug-controller/releases/tag/v1.0.0). That release publishes a source archive. Replace `VERSION` when a later release is available.
 
 ```bash
-chmod +x scripts/deploy.sh
+VERSION=v1.0.0
+curl -fL -o humidity-plug-controller.tar.gz \
+  "https://github.com/bbruneel/homewizard-humidity-reader-anker-smartplug-controller/archive/refs/tags/${VERSION}.tar.gz"
+tar -xzf humidity-plug-controller.tar.gz
+cd "homewizard-humidity-reader-anker-smartplug-controller-${VERSION#v}"
+```
+
+The archive directory name drops the leading `v` from the tag. For `v1.0.0` that directory is `homewizard-humidity-reader-anker-smartplug-controller-1.0.0`.
+
+## Automated install
+
+From the extracted release directory:
+
+```bash
 ./scripts/deploy.sh
 ```
 
@@ -53,7 +67,7 @@ Set `HOMEWIZARD_EMAIL`, `HOMEWIZARD_PASSWORD`, and `ANKER_PLUG_HOST`. Replace th
 
 ## Manual install
 
-Run these commands from the repository checkout. Create the `humidity-plug` user only when it does not already exist. Copy `env.example` to `.env` only when `.env` is missing, so a later reinstall keeps the filled-in credentials and plug address.
+Run these commands from the extracted release directory. Create the `humidity-plug` user only when it does not already exist. Copy `env.example` to `.env` only when `.env` is missing, so a later reinstall keeps the filled-in credentials and plug address.
 
 `uv` is often installed only for the login user, for example in `~/.local/bin`. Root does not search that directory, so `sudo uv` can fail with `uv: command not found`. Call the `uv` binary found in the current shell.
 
@@ -121,9 +135,14 @@ Stop it with:
 sudo systemctl stop humidity-plug-controller.service
 ```
 
-After a code update, stop the service, rerun `scripts/deploy.sh`, then start it again:
+After a new release, download and extract that release, stop the service, rerun `scripts/deploy.sh` from the new extracted directory, then start the service again:
 
 ```bash
+VERSION=v1.0.0
+curl -fL -o humidity-plug-controller.tar.gz \
+  "https://github.com/bbruneel/homewizard-humidity-reader-anker-smartplug-controller/archive/refs/tags/${VERSION}.tar.gz"
+tar -xzf humidity-plug-controller.tar.gz
+cd "homewizard-humidity-reader-anker-smartplug-controller-${VERSION#v}"
 sudo systemctl stop humidity-plug-controller.service
 ./scripts/deploy.sh
 sudo systemctl start humidity-plug-controller.service
