@@ -10,10 +10,11 @@ The implementation plan is in [PLAN.md](PLAN.md). Linux install steps are in [DE
 
 1. Pair the meter in the HomeWizard app.
 2. Enable Modbus TCP on the plug and note its LAN address.
-3. Copy `env.example` to `.env` and replace the placeholder email, password, and plug host.
-4. Run the humidity and plug probes.
-5. Confirm the load attached to the plug.
-6. Rehearse with `--dry-run`, then start the controller.
+3. Download a [GitHub release](https://github.com/bbruneel/homewizard-humidity-reader-anker-smartplug-controller/releases) and install it with `scripts/deploy.sh`.
+4. Edit the installed `.env` and replace the placeholder email, password, and plug host.
+5. Run the humidity and plug probes from the install directory.
+6. Confirm the load attached to the plug.
+7. Rehearse with `--dry-run`, then start the controller.
 
 ## What this does
 
@@ -48,9 +49,24 @@ Phases 1 through 6 are in place. The humidity client can log in, stay subscribed
 
 Starting the controller enables automatic plug writes, so confirm the attached load first. Default stale action is off. The YAML file is a static register map, not a store of live plug readings.
 
-## Setup
+## Install from a release
 
-Python **3.11+** on Linux. Package manager: **uv**. Install uv with `curl -LsSf https://astral.sh/uv/install.sh | sh` if it is not already on the machine. The host needs LAN access to the plug and outbound access to the HomeWizard cloud.
+Use a tagged [GitHub release](https://github.com/bbruneel/homewizard-humidity-reader-anker-smartplug-controller/releases) on the Linux host. The current release is [v1.0.0](https://github.com/bbruneel/homewizard-humidity-reader-anker-smartplug-controller/releases/tag/v1.0.0). GitHub publishes a source archive for that tag. Download and extract it, then run the deploy script from the extracted directory:
+
+```bash
+VERSION=v1.0.0
+curl -fL -o humidity-plug-controller.tar.gz \
+  "https://github.com/bbruneel/homewizard-humidity-reader-anker-smartplug-controller/archive/refs/tags/${VERSION}.tar.gz"
+tar -xzf humidity-plug-controller.tar.gz
+cd "homewizard-humidity-reader-anker-smartplug-controller-${VERSION#v}"
+./scripts/deploy.sh
+```
+
+The deploy script installs the service and does not start it. Full install, probe, update, and uninstall steps are in [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Development setup
+
+Use a git checkout only when changing the code. Python **3.11+** on Linux. Package manager: **uv**. Install uv with `curl -LsSf https://astral.sh/uv/install.sh | sh` if it is not already on the machine. The host needs LAN access to the plug and outbound access to the HomeWizard cloud.
 
 ```bash
 cp env.example .env
@@ -95,7 +111,15 @@ Copy values from `env.example`. Never commit `.env`, passwords, tokens, live hom
 
 ## Probes
 
-Live probes, after Modbus TCP is enabled on the plug. The humidity probe needs the HomeWizard account in `.env`. The plug probe needs only the plug address:
+Live probes, after Modbus TCP is enabled on the plug. After a release install, run them from the install directory:
+
+```bash
+cd /var/lib/humidity-plug-controller
+sudo -u humidity-plug .venv/bin/python scripts/test_humidity.py
+sudo -u humidity-plug .venv/bin/python scripts/test_plug.py
+```
+
+The humidity probe needs the HomeWizard account in `.env`. The plug probe needs only the plug address. From a development checkout, the same probes are:
 
 ```bash
 uv run python scripts/test_humidity.py
@@ -121,7 +145,7 @@ HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller
 
 ## systemd
 
-On a Raspberry Pi or other Linux host, install with `scripts/deploy.sh` as described in [DEPLOYMENT.md](DEPLOYMENT.md). The unit is `humidity-plug-controller.service`. It stays running. It is not a timer.
+On a Raspberry Pi or other Linux host, install a GitHub release with `scripts/deploy.sh` as described in [DEPLOYMENT.md](DEPLOYMENT.md). The unit is `humidity-plug-controller.service`. It stays running. It is not a timer.
 
 The install directory is `/var/lib/humidity-plug-controller`, the log file is `/var/log/humidity-plug-controller/humidity-plug-controller.log`, and the service user is `humidity-plug`. With console logging left at the default `false`, follow the controller in that log file. The journal shows unit start, stop, and process errors.
 
