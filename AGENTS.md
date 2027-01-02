@@ -20,7 +20,7 @@ Those siblings are one-shot EnergyID jobs. **This process must stay running.** H
 
 ## Co-installation defaults (avoid clashes)
 
-Use humidity-plug-specific names so this can run beside the EnergyID apps on one Pi:
+Use humidity-plug-specific names so this can run beside the EnergyID apps on one Linux host:
 
 - CLI command: `humidity-plug-controller`
 - Install dir: `/var/lib/humidity-plug-controller`
@@ -30,7 +30,7 @@ Use humidity-plug-specific names so this can run beside the EnergyID apps on one
 - Deploy guide: [DEPLOYMENT.md](DEPLOYMENT.md)
 - With `HUMIDITY_PLUG_CONSOLE_LOGGING=false`, read controller logs from the log file. The journal does not contain those lines.
 - Create the install venv from the system `python3`. Do not let a root `uv venv` link to `/root/.local/share/uv/python`.
-- Install the Pi venv from `uv.lock` with `uv sync --frozen --no-dev` when `uv` is available.
+- Install the venv from `uv.lock` with `uv sync --frozen --no-dev` when `uv` is available.
 - `ANKER_PLUG_HOST` is required. Reject the `env.example` placeholders for email, password, and `your_plug_host_here`.
 
 Never reuse `energyid-monitor` or `energyid-solarbank-monitor` paths, CLI names, or units.
@@ -49,7 +49,7 @@ Never reuse `energyid-monitor` or `energyid-solarbank-monitor` paths, CLI names,
 ```
 scripts/test_humidity.py         live cloud probe
 scripts/test_plug.py             live Modbus probe; writes only with --write
-scripts/deploy.sh                Pi install; does not start the service
+scripts/deploy.sh                Linux install; does not start the service
 src/humidity_plug_controller/
   __main__.py                    python -m humidity_plug_controller
   config.py
@@ -139,7 +139,7 @@ uv run python scripts/test_plug.py --write off
 # Phase 5 controller tests use fake humidity samples and a fake plug.
 # Do not start the daemon from unit tests against a live plug.
 
-# Phase 6 Pi install. The script does not start the service.
+# Phase 6 Linux install. The script does not start the service.
 # ./scripts/deploy.sh
 ```
 

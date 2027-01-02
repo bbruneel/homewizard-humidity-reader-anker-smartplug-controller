@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install the humidity plug controller on a Pi.
+# Install the humidity plug controller on a Raspberry Pi or other Linux host.
 # The service is installed but not started. Confirm the plug load first.
 
 set -euo pipefail
