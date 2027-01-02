@@ -78,7 +78,7 @@ From [anker-charging/ha-anker-solix-official](https://github.com/anker-charging/
 - The register map includes `device_sn`. Do not print, log, or commit a serial number
 - Temperature register `30037` is used only when hardware is at least `0.0.0.1` and firmware is at least `0.0.7.0`
 - UINT32 energy uses the first register as the high word
-- The Solarbank sibling client is read-only; this project must add writes
+- This plug client reads status and writes the switch
 - One Modbus client at a time
 
 ## Default control policy

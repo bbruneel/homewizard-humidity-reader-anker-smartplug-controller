@@ -1,13 +1,13 @@
 # Project plan
 
-A long-running Python service on a Raspberry Pi that:
+A long-running Linux Python service that:
 
 1. Reads the **HomeWizard Temperature Humidity Meter**.
 2. Switches an **Anker SOLIX Smart Plug Gen 2** from those readings.
 
 This repository is only for that humidity-to-plug loop.
 
-Operators should follow [README.md](README.md) for first run and [DEPLOYMENT.md](DEPLOYMENT.md) for the Pi install. This file is the design history.
+Operators should follow [README.md](README.md) for first run and [DEPLOYMENT.md](DEPLOYMENT.md) for the Linux install. This file is the design history.
 
 ## Goal
 
@@ -26,7 +26,7 @@ The humidity meter has no official local API, so readings come from the **unoffi
 | The unofficial cloud can change without notice. | Isolate cloud code in one client. Do not make Home Assistant a runtime dependency. |
 | The plug needs Modbus TCP enabled in the Anker app, firmware that supports it, and LAN access on port 502. | Control does not need Anker cloud login. |
 | Anker devices often accept only one Modbus client at a time. | Do not share the plug with Home Assistant or another poller while this service is running. |
-| The plug client in the sibling Solarbank project can **read** registers only. | This project must add a **write** path for the power switch. |
+| The plug client must both read status and write the power switch. | This project needs a write path, then a status read to confirm each switch change. |
 
 ## Recommended sources
 
@@ -145,9 +145,9 @@ Local facts from the official Anker Home Assistant integration YAML for this plu
 | Device temperature | `30037` when firmware supports it |
 | Status batch read | `30000-30037` and `32768-32772` |
 
-Status is read from `30029`. Commands are written to `30047`. After a write, read `30029` again to confirm the new state. Verify function codes against the live plug during the first probe: the sibling Solarbank client treats unspecified YAML ranges as input registers, and this plug map must be confirmed the same way Solarbank registers were confirmed.
+Status is read from `30029`. Commands are written to `30047`. After a write, read `30029` again to confirm the new state. Verify function codes against the live plug during the first probe. The official map leaves unspecified batch ranges, so the client tries input registers first, then holding registers.
 
-The existing Solarbank `modbus_client.py` is the right local pattern for connect, batch read, decode, and gain. Copy that style, then add `write_register` for the switch. Do not send Solarbank operating-mode or battery commands to the plug.
+The plug client connects over Modbus TCP, batch-reads the mapped ranges, decodes the quantities, and writes the switch. Do not send operating-mode or battery commands meant for other Anker devices.
 
 `scripts/test_plug.py` should:
 
@@ -221,7 +221,7 @@ Status: implemented. Configuration loading, secret-safe logging, and offline tes
 - `scripts/test_plug.py`: connect over Modbus, print identity and switch status
 - Confirm the chosen meter and plug on the actual LAN before writing control logic
 
-Status: implemented. The cloud does not publish a separate last-update field, so the humidity probe prints the time it received the snapshot. The plug probe reads first and writes only with `--write`. Both live probes were confirmed on the Pi before this client work started.
+Status: implemented. The cloud does not publish a separate last-update field, so the humidity probe prints the time it received the snapshot. The plug probe reads first and writes only with `--write`. Both live probes were confirmed on the Linux host before this client work started.
 
 ### 3. Humidity client
 
@@ -244,7 +244,7 @@ Status: implemented. The map lives at `src/humidity_plug_controller/devices/smar
 
 - Hysteresis, stale handling, min on/off times, confirm-after-write
 - `python -m humidity_plug_controller` stays running
-- systemd unit for the Pi
+- systemd unit for a Linux host
 - Tests for policy decisions with fake humidity samples; no live devices
 
 Status: implemented. `controller.py` applies the humidity band, minimum on and off times, stale handling, and manual-override wait. A stale off can turn the plug off before the minimum on time. The stale check keeps running while cloud discovery is failing. A decision that fails because the plug cannot be read or a write is not confirmed is retried on that timer. An online-only cloud patch, or a repeated state with the same humidity, temperature, and battery, does not count as a new humidity reading. The daemon stays running, retries a failed plug start or cloud discovery, confirms writes through the plug client, and stops on SIGINT or SIGTERM. The systemd unit is `systemd/humidity-plug-controller.service`. Policy tests use fake humidity samples and a fake plug.
@@ -271,10 +271,10 @@ Status: implemented. The README covers pairing, Modbus enable, env vars, probes,
 - HomeWizard can change or block the unofficial cloud. The humidity path then stops until the client is updated.
 - The cloud path needs internet and the HomeWizard account password.
 - Update delay can be about an hour, unless humidity or temperature jumps enough to force an earlier upload.
-- A wrong fail-safe can leave a dehumidifier or heater running. Default stale action is therefore **off**, and the attached load must be confirmed before enabling writes on the Pi.
+- A wrong fail-safe can leave a dehumidifier or heater running. Default stale action is therefore **off**, and the attached load must be confirmed before enabling writes.
 - Concurrent Modbus clients can make the plug refuse connections.
 
-## First live checks on the Pi
+## First live checks
 
 After the probes exist:
 
