@@ -1,13 +1,13 @@
 # Project plan
 
-A long-running Python service on a Raspberry Pi that:
+A long-running Linux Python service that:
 
 1. Reads the **HomeWizard Temperature Humidity Meter**.
 2. Switches an **Anker SOLIX Smart Plug Gen 2** from those readings.
 
-This repository is only for that humidity-to-plug loop. The HomeWizard P1 meter reader and the EnergyID uploader belong in a separate project.
+This repository is only for that humidity-to-plug loop.
 
-Operators should follow [README.md](README.md) for first run and [DEPLOYMENT.md](DEPLOYMENT.md) for the Pi install. This file is the design history.
+Operators should follow [README.md](README.md) for first run and [DEPLOYMENT.md](DEPLOYMENT.md) for the Linux install. This file is the design history.
 
 ## Goal
 
@@ -19,14 +19,14 @@ The humidity meter has no official local API, so readings come from the **unoffi
 
 | Fact | Consequence |
 | --- | --- |
-| The Temperature Humidity Meter (`HWE-TMP`) is battery powered and has no local API. Official docs list API v1 as not planned and API v2 as “exploring alternatives”. | There is no P1-style `/api/measurement` call and no bearer-token flow for this meter. |
+| The Temperature Humidity Meter (`HWE-TMP`) is battery powered and has no local API. Official docs list API v1 as not planned and API v2 as “exploring alternatives”. | Readings come from the unofficial HomeWizard cloud, not a local `/api/measurement` call. |
 | The meter measures every 5 minutes and uploads about once an hour. It uploads sooner if temperature changes by 1 °C or humidity by about 5 percentage points. | This is **slow automation**. It cannot drive a second-by-second bathroom fan. |
 | Between uploads the cloud may report the meter as offline. Last known values remain valid. | Keep last temperature/humidity in memory. Treat `online: false` as normal. |
 | After charging or a firmware update the meter pauses measurements for up to half an hour, and temperature can read high during cooldown. | Ignore or freeze control while readings are clearly invalid or stale. |
 | The unofficial cloud can change without notice. | Isolate cloud code in one client. Do not make Home Assistant a runtime dependency. |
 | The plug needs Modbus TCP enabled in the Anker app, firmware that supports it, and LAN access on port 502. | Control does not need Anker cloud login. |
 | Anker devices often accept only one Modbus client at a time. | Do not share the plug with Home Assistant or another poller while this service is running. |
-| The plug client in the sibling Solarbank project can **read** registers only. | This project must add a **write** path for the power switch. |
+| The plug client must both read status and write the power switch. | This project needs a write path, then a status read to confirm each switch change. |
 
 ## Recommended sources
 
@@ -35,10 +35,9 @@ None of the existing community projects is a ready-made Python library for this 
 | Source | Use it for | Do not |
 | --- | --- | --- |
 | [antecransberg/homewizard-thm-cloud](https://github.com/antecransberg/homewizard-thm-cloud) | Device-specific cloud client: login, meter discovery, WebSocket subscribe, temperature/humidity field names. Closest Python example. | Import it as a dependency. It is a Home Assistant integration, version `0.1.0`, with **no license file**. Reimplement the behaviour. |
-| [MauroDruwel/homewizard-cloud](https://github.com/MauroDruwel/homewizard-cloud) | Library shape: MIT, Python 3.11+, reconnect, token refresh, tests. | Expect it to read this meter. It currently streams **P1 meters only**. |
+| [MauroDruwel/homewizard-cloud](https://github.com/MauroDruwel/homewizard-cloud) | Library shape: MIT, Python 3.11+, reconnect, token refresh, tests. | Expect it to read this humidity meter. |
 | [jtebbens/com.homewizard](https://github.com/jtebbens/com.homewizard) | Behaviour notes: hourly batches, last known values, field names, battery as text such as `medium`. | Copy Homey source. That project is **GPL-3**. |
 | [anker-charging/ha-anker-solix-official](https://github.com/anker-charging/ha-anker-solix-official) | Official Smart Plug Gen 2 register map and switch semantics. MIT. | Depend on Home Assistant. |
-| [Anker-Solarbank-Max-EnergyID.eu](https://github.com/bbruneel/Anker-Solarbank-Max-EnergyID.eu) | Local `pymodbus` client, YAML register maps, `src/` layout, `uv`, `loguru`, `.env`, deploy style. | Copy EnergyID upload, SQLite webhook queue, or one-shot cron. |
 
 Skip [thomluther/anker-solix-api](https://github.com/thomluther/anker-solix-api) for Gen 2 plug control. That library is unofficial cloud/MQTT and is aimed more at the older plug.
 
@@ -62,7 +61,7 @@ anker_plug.py         local Modbus TCP read status / write power switch
 Anker SOLIX Smart Plug Gen 2
 ```
 
-Proposed layout, matching the sibling Pi apps:
+Proposed layout:
 
 ```
 PLAN.md
@@ -88,17 +87,17 @@ tests/
 
 CLI: `humidity-plug-controller`.
 
-Co-install on the same Pi as the EnergyID apps by using unique paths:
+Install names:
 
 - Install dir: `/var/lib/humidity-plug-controller`
 - Log file: `/var/log/humidity-plug-controller/humidity-plug-controller.log`
 - systemd: `humidity-plug-controller.service` as a **long-running** unit, not a timer
 
-Python **3.11+**, package manager **uv**, same as the sibling projects.
+Python **3.11+**, package manager **uv**.
 
 ## Humidity reader
 
-The meter works on 2.4 GHz Wi-Fi and does **not** need a P1 meter, hub, or bridge. Readings are available in the HomeWizard app. This service reads the same account through the unofficial cloud.
+The meter works on 2.4 GHz Wi-Fi and does **not** need a hub or bridge. Readings are available in the HomeWizard app. This service reads the same account through the unofficial cloud.
 
 Client flow:
 
@@ -146,9 +145,9 @@ Local facts from the official Anker Home Assistant integration YAML for this plu
 | Device temperature | `30037` when firmware supports it |
 | Status batch read | `30000-30037` and `32768-32772` |
 
-Status is read from `30029`. Commands are written to `30047`. After a write, read `30029` again to confirm the new state. Verify function codes against the live plug during the first probe: the sibling Solarbank client treats unspecified YAML ranges as input registers, and this plug map must be confirmed the same way Solarbank registers were confirmed.
+Status is read from `30029`. Commands are written to `30047`. After a write, read `30029` again to confirm the new state. Verify function codes against the live plug during the first probe. The official map leaves unspecified batch ranges, so the client tries input registers first, then holding registers.
 
-The existing Solarbank `modbus_client.py` is the right local pattern for connect, batch read, decode, and gain. Copy that style, then add `write_register` for the switch. Do not send Solarbank operating-mode or battery commands to the plug.
+The plug client connects over Modbus TCP, batch-reads the mapped ranges, decodes the quantities, and writes the switch. Do not send operating-mode or battery commands meant for other Anker devices.
 
 `scripts/test_plug.py` should:
 
@@ -222,7 +221,7 @@ Status: implemented. Configuration loading, secret-safe logging, and offline tes
 - `scripts/test_plug.py`: connect over Modbus, print identity and switch status
 - Confirm the chosen meter and plug on the actual LAN before writing control logic
 
-Status: implemented. The cloud does not publish a separate last-update field, so the humidity probe prints the time it received the snapshot. The plug probe reads first and writes only with `--write`. Both live probes were confirmed on the Pi before this client work started.
+Status: implemented. The cloud does not publish a separate last-update field, so the humidity probe prints the time it received the snapshot. The plug probe reads first and writes only with `--write`. Both live probes were confirmed on the Linux host before this client work started.
 
 ### 3. Humidity client
 
@@ -245,7 +244,7 @@ Status: implemented. The map lives at `src/humidity_plug_controller/devices/smar
 
 - Hysteresis, stale handling, min on/off times, confirm-after-write
 - `python -m humidity_plug_controller` stays running
-- systemd unit for the Pi
+- systemd unit for a Linux host
 - Tests for policy decisions with fake humidity samples; no live devices
 
 Status: implemented. `controller.py` applies the humidity band, minimum on and off times, stale handling, and manual-override wait. A stale off can turn the plug off before the minimum on time. The stale check keeps running while cloud discovery is failing. A decision that fails because the plug cannot be read or a write is not confirmed is retried on that timer. An online-only cloud patch, or a repeated state with the same humidity, temperature, and battery, does not count as a new humidity reading. The daemon stays running, retries a failed plug start or cloud discovery, confirms writes through the plug client, and stops on SIGINT or SIGTERM. The systemd unit is `systemd/humidity-plug-controller.service`. Policy tests use fake humidity samples and a fake plug.
@@ -253,15 +252,14 @@ Status: implemented. `controller.py` applies the humidity band, minimum on and o
 ### 6. Docs and deploy
 
 - README: pairing reminder, Modbus enable steps, env vars, probe commands, systemd
-- `DEPLOYMENT.md` with install paths that do not clash with `energyid-monitor` or `energyid-solarbank-monitor`
+- `DEPLOYMENT.md` with humidity-plug install paths
 - Note the unofficial cloud risk and the later local-API swap
 
-Status: implemented. The README covers pairing, Modbus enable, env vars, probes, and systemd. `DEPLOYMENT.md` and `scripts/deploy.sh` install to `/var/lib/humidity-plug-controller` with log directory `/var/log/humidity-plug-controller` and unit `humidity-plug-controller.service`. Those paths stay separate from `energyid-monitor` and `energyid-solarbank-monitor`. The service runs as `humidity-plug` and is not started by the deploy script. A manual reinstall keeps an existing service user and `.env`. Manual `uv` commands use the binary found in the login shell, because root often cannot see a user install of `uv`. The install virtual environment uses the system `python3`, because a root `uv venv` links to an interpreter under `/root` that `humidity-plug` cannot execute. With console logging left off, controller lines are in the log file; the journal shows unit lifecycle and process errors. The unofficial cloud risk and the later swap of `homewizard_thm.py` are documented.
+Status: implemented. The README covers pairing, Modbus enable, env vars, probes, and systemd. `DEPLOYMENT.md` and `scripts/deploy.sh` install to `/var/lib/humidity-plug-controller` with log directory `/var/log/humidity-plug-controller` and unit `humidity-plug-controller.service`. The service runs as `humidity-plug` and is not started by the deploy script. A manual reinstall keeps an existing service user and `.env`. Manual `uv` commands use the binary found in the login shell, because root often cannot see a user install of `uv`. The install virtual environment uses the system `python3`, because a root `uv venv` links to an interpreter under `/root` that `humidity-plug` cannot execute. With console logging left off, controller lines are in the log file; the journal shows unit lifecycle and process errors. The unofficial cloud risk and the later swap of `homewizard_thm.py` are documented.
 
 ## Out of scope
 
-- HomeWizard P1 meter reading, gas, water, or electricity
-- EnergyID uploads
+- Gas, water, or electricity meter reading
 - Home Assistant as a dependency
 - Anker cloud / MQTT plug control
 - Copying GPL Homey sources or unlicensed Home Assistant integration files into this repo
@@ -273,10 +271,10 @@ Status: implemented. The README covers pairing, Modbus enable, env vars, probes,
 - HomeWizard can change or block the unofficial cloud. The humidity path then stops until the client is updated.
 - The cloud path needs internet and the HomeWizard account password.
 - Update delay can be about an hour, unless humidity or temperature jumps enough to force an earlier upload.
-- A wrong fail-safe can leave a dehumidifier or heater running. Default stale action is therefore **off**, and the attached load must be confirmed before enabling writes on the Pi.
+- A wrong fail-safe can leave a dehumidifier or heater running. Default stale action is therefore **off**, and the attached load must be confirmed before enabling writes.
 - Concurrent Modbus clients can make the plug refuse connections.
 
-## First live checks on the Pi
+## First live checks
 
 After the probes exist:
 

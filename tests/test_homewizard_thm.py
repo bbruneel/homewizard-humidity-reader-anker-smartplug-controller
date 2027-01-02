@@ -245,7 +245,12 @@ async def _start_cloud(
         if request.headers.get("Authorization") != "Bearer test-token":
             return web.json_response({"error": "no"}, status=401)
         return web.json_response(
-            [{"name": "Home", "devices": devices + [{"type": "p1", "device_id": "p1"}]}]
+            [
+                {
+                    "name": "Home",
+                    "devices": devices + [{"type": "other", "device_id": "other-1"}],
+                }
+            ]
         )
 
     async def websocket(request: web.Request) -> web.WebSocketResponse:

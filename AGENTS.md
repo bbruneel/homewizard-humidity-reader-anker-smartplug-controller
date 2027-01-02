@@ -9,18 +9,11 @@ A long-running Python service that:
 1. Reads a **HomeWizard Temperature Humidity Meter** through the **unofficial HomeWizard cloud**.
 2. Switches an **Anker SOLIX Smart Plug Gen 2** over **local Modbus TCP** from those humidity readings.
 
-Follow [PLAN.md](PLAN.md). This is **not** the P1 meter reader and **not** an EnergyID uploader.
+Follow [PLAN.md](PLAN.md). **This process must stay running.** Humidity arrives by cloud push.
 
-Sibling projects for layout, logging, and Pi deploy style:
+## Install names
 
-- [APsystems-EZ1-energyid.eu](https://github.com/bbruneel/APsystems-EZ1-energyid.eu)
-- [Anker-Solarbank-Max-EnergyID.eu](https://github.com/bbruneel/Anker-Solarbank-Max-EnergyID.eu)
-
-Those siblings are one-shot EnergyID jobs. **This process must stay running.** Humidity arrives by cloud push.
-
-## Co-installation defaults (avoid clashes)
-
-Use humidity-plug-specific names so this can run beside the EnergyID apps on one Linux host:
+Use these humidity-plug names:
 
 - CLI command: `humidity-plug-controller`
 - Install dir: `/var/lib/humidity-plug-controller`
@@ -33,12 +26,10 @@ Use humidity-plug-specific names so this can run beside the EnergyID apps on one
 - Install the venv from `uv.lock` with `uv sync --frozen --no-dev` when `uv` is available.
 - `ANKER_PLUG_HOST` is required. Reject the `env.example` placeholders for email, password, and `your_plug_host_here`.
 
-Never reuse `energyid-monitor` or `energyid-solarbank-monitor` paths, CLI names, or units.
-
 ## Do not add
 
 - Home Assistant as a dependency
-- P1 meter, gas, water, electricity, or EnergyID code
+- Gas, water, or electricity meter code
 - Anker cloud / MQTT plug control
 - Copied GPL Homey sources or unlicensed Home Assistant integration files
 - Secrets, `.env`, passwords, tokens, live home IPs, or serial numbers in git
@@ -63,7 +54,7 @@ src/humidity_plug_controller/
 ## Humidity facts
 
 - Device: HomeWizard Temperature Humidity Meter (`HWE-TMP`), cloud type `thermohygrometer`
-- No official local API. Battery powered. Independent of the P1 meter.
+- No official local API. Battery powered.
 - Measures every 5 minutes; uploads about hourly, or immediately on ~1 °C or ~5 percentage-point humidity change
 - Fields: `active_temperature_ext_c`, `active_humidity_pct`, `battery` (text level)
 - `online: false` between uploads is normal; keep last values
@@ -87,7 +78,7 @@ From [anker-charging/ha-anker-solix-official](https://github.com/anker-charging/
 - The register map includes `device_sn`. Do not print, log, or commit a serial number
 - Temperature register `30037` is used only when hardware is at least `0.0.0.1` and firmware is at least `0.0.7.0`
 - UINT32 energy uses the first register as the high word
-- The Solarbank sibling client is read-only; this project must add writes
+- This plug client reads status and writes the switch
 - One Modbus client at a time
 
 ## Default control policy

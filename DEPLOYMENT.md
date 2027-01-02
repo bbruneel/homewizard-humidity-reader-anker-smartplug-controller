@@ -4,18 +4,15 @@ This guide installs the humidity plug controller on a Raspberry Pi or another Li
 
 Confirm the load attached to the plug before starting the service. The default stale action turns the plug off. A wrong load choice can leave a dehumidifier or heater in the wrong state.
 
-## Co-installation
+## Install names
 
-This service can run on the same Linux host as the EnergyID apps. Keep the paths and unit names separate.
-
-| Resource | This project | EnergyID monitor | Solarbank EnergyID monitor |
-| --- | --- | --- | --- |
-| Install directory | `/var/lib/humidity-plug-controller` | `/var/lib/energyid-monitor` | `/var/lib/energyid-solarbank-monitor` |
-| Log file | `/var/log/humidity-plug-controller/humidity-plug-controller.log` | `/var/log/energyid/energyid.log` | `/var/log/energyid-solarbank/energyid-solarbank.log` |
-| systemd unit | `humidity-plug-controller.service` | `energyid.service` and `energyid.timer` | `energyid-solarbank.service` and `energyid-solarbank.timer` |
-| CLI | `humidity-plug-controller` | `energyid-monitor` | `energyid-solarbank-monitor` |
-
-Do not reuse an EnergyID install directory, log file, CLI name, or systemd unit.
+| Resource | Value |
+| --- | --- |
+| Install directory | `/var/lib/humidity-plug-controller` |
+| Log file | `/var/log/humidity-plug-controller/humidity-plug-controller.log` |
+| systemd unit | `humidity-plug-controller.service` |
+| CLI | `humidity-plug-controller` |
+| Service user | `humidity-plug` |
 
 ## Prerequisites
 
@@ -26,7 +23,7 @@ Do not reuse an EnergyID install directory, log file, CLI name, or systemd unit.
 - The host on the same LAN as the plug, with outbound internet for the unofficial HomeWizard cloud
 - sudo access for the install directories and the systemd unit
 
-The meter uses 2.4 GHz Wi-Fi. It does not need a P1 meter, hub, or bridge.
+The meter uses 2.4 GHz Wi-Fi. It does not need a hub or bridge.
 
 ## Automated install
 
