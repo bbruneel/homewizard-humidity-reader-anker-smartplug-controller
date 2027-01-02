@@ -1,12 +1,12 @@
 # Deployment
 
-This guide installs the humidity plug controller on a Raspberry Pi. The process stays running. It is a long-running systemd service, not a timer.
+This guide installs the humidity plug controller on a Raspberry Pi or another Linux host such as Ubuntu. A Pi is a good always-on machine. The process stays running. It is a long-running systemd service, not a timer.
 
 Confirm the load attached to the plug before starting the service. The default stale action turns the plug off. A wrong load choice can leave a dehumidifier or heater in the wrong state.
 
 ## Co-installation
 
-This service can run on the same Pi as the EnergyID apps. Keep the paths and unit names separate.
+This service can run on the same Linux host as the EnergyID apps. Keep the paths and unit names separate.
 
 | Resource | This project | EnergyID monitor | Solarbank EnergyID monitor |
 | --- | --- | --- | --- |
@@ -19,11 +19,11 @@ Do not reuse an EnergyID install directory, log file, CLI name, or systemd unit.
 
 ## Prerequisites
 
-- Raspberry Pi or other Linux host with Python 3.11 or newer
+- Linux host with Python 3.11 or newer, such as a Raspberry Pi or Ubuntu machine
 - `uv`, or `python3-venv` if `uv` is not installed
 - HomeWizard Temperature Humidity Meter paired in the HomeWizard app
 - Anker SOLIX Smart Plug Gen 2 with Modbus TCP enabled
-- The Pi on the same LAN as the plug, with outbound internet for the unofficial HomeWizard cloud
+- The host on the same LAN as the plug, with outbound internet for the unofficial HomeWizard cloud
 - sudo access for the install directories and the systemd unit
 
 The meter uses 2.4 GHz Wi-Fi. It does not need a P1 meter, hub, or bridge.

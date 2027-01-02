@@ -1,10 +1,10 @@
 # HomeWizard humidity reader and Anker smart plug controller
 
-A Raspberry Pi Python service that reads a **HomeWizard Temperature Humidity Meter** and switches an **Anker SOLIX Smart Plug Gen 2** from those readings.
+A long-running Linux Python service that reads a **HomeWizard Temperature Humidity Meter** and switches an **Anker SOLIX Smart Plug Gen 2** from those readings. A Raspberry Pi is a good always-on host. Ubuntu or another Linux machine on the same LAN works as well.
 
 This repository is only for that humidity-to-plug loop. The HomeWizard P1 meter reader and EnergyID uploader are separate projects.
 
-The implementation plan is in [PLAN.md](PLAN.md). Pi install steps are in [DEPLOYMENT.md](DEPLOYMENT.md). Agent notes are in [AGENTS.md](AGENTS.md).
+The implementation plan is in [PLAN.md](PLAN.md). Linux install steps are in [DEPLOYMENT.md](DEPLOYMENT.md). Agent notes are in [AGENTS.md](AGENTS.md).
 
 ## First run
 
@@ -50,7 +50,7 @@ Starting the controller enables automatic plug writes, so confirm the attached l
 
 ## Setup
 
-Python **3.11+**. Package manager: **uv**. Install uv with `curl -LsSf https://astral.sh/uv/install.sh | sh` if it is not already on the machine.
+Python **3.11+** on Linux. Package manager: **uv**. Install uv with `curl -LsSf https://astral.sh/uv/install.sh | sh` if it is not already on the machine. The host needs LAN access to the plug and outbound access to the HomeWizard cloud.
 
 ```bash
 cp env.example .env
@@ -121,7 +121,7 @@ HUMIDITY_PLUG_CONSOLE_LOGGING=true uv run python -m humidity_plug_controller
 
 ## systemd
 
-On the Pi, install with `scripts/deploy.sh` as described in [DEPLOYMENT.md](DEPLOYMENT.md). The unit is `humidity-plug-controller.service`. It stays running. It is not a timer.
+On a Raspberry Pi or other Linux host, install with `scripts/deploy.sh` as described in [DEPLOYMENT.md](DEPLOYMENT.md). The unit is `humidity-plug-controller.service`. It stays running. It is not a timer.
 
 The install directory is `/var/lib/humidity-plug-controller`, the log file is `/var/log/humidity-plug-controller/humidity-plug-controller.log`, and the service user is `humidity-plug`. These names stay separate from `energyid-monitor` and `energyid-solarbank-monitor`. With console logging left at the default `false`, follow the controller in that log file. The journal shows unit start, stop, and process errors.
 
